@@ -602,6 +602,15 @@ class WorkerTests(HookFixture):
         self.assertEqual(rec['checks']['msg_cap'], 'violation')
         self.assertIn('4000', out['reason'])
 
+    def test_a_report_exactly_at_the_cap_is_not_a_violation(self):
+        # `>`, not `>=`: the contract says 4000 maximum, so 4000 is allowed.
+        os.environ[sh.CAP_ENV] = '4000'
+        said = self.line + '\n' + 'confirmed: /srv/pad.rb — '
+        rec, out = sh.decide(self.worker_event(said + 'x' * (4000 - len(said))))
+        self.assertEqual(rec['chars'], 4000)
+        self.assertEqual(rec['checks']['msg_cap'], 'ok')
+        self.assertEqual(rec['outcome'], sh.NO_BLOCK)
+
     def test_the_cap_send_back_asks_for_partial_and_keeps_absolute_paths(self):
         os.environ[sh.CAP_ENV] = '4000'
         # Told only "too long", a worker can shorten its paths instead of its
