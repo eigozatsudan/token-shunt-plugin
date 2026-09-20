@@ -47,7 +47,7 @@ MEASURED_BUDGET_BYTES = 8192
 # Shipped off (spec 3.1, revised 2026-09-19). Registered and on by default,
 # an unmeasured mechanism would be able to fail the required suite from
 # inside: auto-routing-boundary-16k-minus and -equal expect `agent_zero` on
-# a ~16 KB fixture, so one ordinary Read of it puts the session over 16,384.
+# a ~16 KB fixture, so one ordinary Read of it puts the session over 8,192.
 # Design 1 says v0.1's ship conditions do not move; promoting this default
 # is a v0.2 change that section 5 has to earn.
 BUDGET_BYTES = 0

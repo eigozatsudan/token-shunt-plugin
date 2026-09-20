@@ -202,7 +202,7 @@ class ShippedDefaultTests(LedgerFixture):
     Registered and enabled, the required suite would run with an unmeasured
     mechanism able to fail it: auto-routing-boundary-16k-minus and -equal
     expect `agent_zero` on a ~16 KB file, so one ordinary Read of the case's
-    own fixture puts the session over 16,384. Nothing here is measured yet,
+    own fixture puts the session over 8,192. Nothing here is measured yet,
     and design 1 says v0.1's ship conditions do not move.
     """
 

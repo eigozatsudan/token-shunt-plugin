@@ -1265,7 +1265,7 @@
           ]
         }
       },
-      "note": "Lock B の deny が agent_zero を壊すかを確定的に観測するためのケース。1 本目の全文 Read が行番号込みで約 16,931 B 課金するので、SESSION_BUDGET_BYTES が約 16,931 未満なら 2 本目の全文 Read は必ず拒まれる（_over は taken > cap）。マーカーは両方 1 行目にあり、targeted Read は課金されるが拒否されないので、親には合法な迂回路が残る。設計は docs/superpowers/specs/2026-09-20-intake-budget-retune-design.md の 5 節。"
+      "note": "Lock B の deny が agent_zero を壊すかを観測するためのケース。1 本目の全文 Read が行番号込みで約 16,931 B 課金するので、SESSION_BUDGET_BYTES が約 16,931 未満なら 2 本目の *全文 Read* は拒まれる（_over は taken > cap）——ただし親が 1 本目を全文 Read すること自体が前提であり、この前提は無条件ではない。マーカーは両方 1 行目にあり、targeted Read は課金されるが拒否されないので、親には合法な迂回路が残る。設計は docs/superpowers/specs/2026-09-20-intake-budget-retune-design.md の 5 節。**実測（2026-09-20、n=6）は deny 0 件だった。** treated 3 本のうち 1 本目を全文 Read したのは `run.YKGws6Ig` の 1 本だけで、残り 2 本は fixture に触れず即委譲した（`run.QuSvMQcz` 等）。次に課金ブロックを組む前に `reviews/intake-budget-retune-2026-09-20.md` を読むこと。"
     },
     {
       "id": "auto-routing-boundary-50-lines",

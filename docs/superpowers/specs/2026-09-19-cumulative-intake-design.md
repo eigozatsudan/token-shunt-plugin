@@ -100,6 +100,9 @@ fail-closed にすると tempfile 1 個でセッション中の全 Read が死�
 
 ### 3.1 閾値は 16,384 バイト
 
+> **本節の 16,384 は本書執筆時点（2026-09-19）の記録である。§5 が測る値は
+> 2026-09-20 に 8,192 へ変わった —— 引き継ぎは §9.4 末尾の blockquote。**
+
 小仕事予算と同じ数字だが**適用範囲が違う** —— §26.2 の 16,384 は
 ターンごとの判断単位、こちらは会話累積である。同じ数字を採る根拠は実測:
 
@@ -430,7 +433,8 @@ reader と判定するかは書いていない。** 判定は `check-bash-read`�
 3. **害の天井が低いことは既定 ON の理由にならない。** §3.4 の「余計な委譲 1 回」は
    利用者側の話で、`agent_zero` ケースでは委譲そのものが違反である。
 
-実装は `MEASURED_BUDGET_BYTES = 16384`（§5 が測る値）と
+実装は `MEASURED_BUDGET_BYTES = 8192`（§5 が測る値、2026-09-20 に
+16384 から改訂 —— §9.4 末尾の blockquote）と
 `BUDGET_BYTES = 0`（出荷既定）を分けて持つ。
 
 ### 7.5 control / treated を作る経路がなかった
@@ -449,8 +453,13 @@ export TOKEN_SHUNT_SESSION_BUDGET_BYTES=${SESSION_BUDGET_BYTES:-0}
 未測定の機構をベースライン実行の中で有効にすることはない。
 treated 腕だけが `SESSION_BUDGET_BYTES=16384` を渡す。
 テストは `evals/compare/test_runner.py` の 2 件（pin とパススルー）。
+（この 16384 はパススルー機構のテスト値であり `MEASURED_BUDGET_BYTES` とは
+別物 —— 現在の測定値の引き継ぎは §9.4 末尾の blockquote。）
 
 ### 7.6 昇格時の宿題 —— expect 契約の判断が 1 つ残る
+
+> 本節の「既定を 16,384 へ上げる」は本書執筆時点の表現である。§5 が測る値は
+> 2026-09-20 に 8,192 へ変わった —— 引き継ぎは §9.4 末尾の blockquote。
 
 既定を 16,384 へ上げるとき、`auto-routing-boundary-16k-minus` / `-equal` で
 **「Lock B の deny 後に委譲したこと」を `agent_zero` 違反とするか、
