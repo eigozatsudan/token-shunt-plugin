@@ -56,7 +56,8 @@ TOO_FEW = 3
 USAGE_TEXT = ('usage: pairs.py [--root-base DIR] [-o FILE] '
               '[--min-rows N] <runs-dir> [...]')
 MODES = ('direct', 'auto')
-COLUMNS = ['run', 'case', 'direct_read_bytes', 'auto_read_bytes',
+COLUMNS = ['run', 'case', 'session_budget_bytes',
+           'direct_read_bytes', 'auto_read_bytes',
            'direct_cost_usd', 'auto_cost_usd',
            'direct_accuracy', 'auto_accuracy',
            'direct_pass', 'auto_pass', 'auto_reasons']
@@ -152,6 +153,13 @@ def pair_rows(runs_root, root_base=None, warn=None):
             modes = body.get('modes') or {}
             row = dict.fromkeys(COLUMNS, '')
             row.update(run=name, case=case)
+            # The arm, and only here: the run directories go after the
+            # block and `summary.json` goes with them. Zero means Lock B
+            # was off, which is a fact; a summary without the key says
+            # nothing, so it stays blank rather than becoming a zero.
+            arm = summary.get('session_budget_bytes')
+            if arm is not None:
+                row['session_budget_bytes'] = str(arm)
             ran = 0
             for mode in MODES:
                 if mode not in modes:

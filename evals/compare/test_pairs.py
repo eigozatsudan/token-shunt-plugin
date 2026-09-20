@@ -24,6 +24,9 @@ import unittest
 
 PAIRS = Path(__file__).parent / "pairs.py"
 
+sys.path.insert(0, str(PAIRS.parent))
+import pairs  # noqa: E402  (after the sys.path line, by necessity)
+
 
 class PairsFixture(unittest.TestCase):
     def setUp(self):
@@ -117,7 +120,7 @@ class OutputTests(PairsFixture):
         self.transcript(d, "c1", "auto")
         got = self.pairs(str(self.runs))
         self.assertEqual(got.stdout.splitlines()[0],
-                         "run,case,direct_read_bytes,auto_read_bytes,"
+                         "run,case,session_budget_bytes,direct_read_bytes,auto_read_bytes,"
                          "direct_cost_usd,auto_cost_usd,"
                          "direct_accuracy,auto_accuracy,"
                          "direct_pass,auto_pass,auto_reasons")
@@ -288,7 +291,7 @@ class SingleArmTests(PairsFixture):
         # diff of two CSVs stays readable.
         self.auto_only()
         self.assertEqual(self.pairs(str(self.runs)).stdout.splitlines()[0],
-                         "run,case,direct_read_bytes,auto_read_bytes,"
+                         "run,case,session_budget_bytes,direct_read_bytes,auto_read_bytes,"
                          "direct_cost_usd,auto_cost_usd,"
                          "direct_accuracy,auto_accuracy,"
                          "direct_pass,auto_pass,auto_reasons")
@@ -470,3 +473,35 @@ class MinimumRowsTests(PairsFixture):
         self.assertEqual(short.returncode, self.TOO_FEW)
         self.assertEqual(bad.returncode, 2)
         self.assertIn("positive", bad.stderr)
+
+
+class SessionBudgetColumnTests(unittest.TestCase):
+    """The arm has to ride on the row, not only on the run directory.
+
+    `session_budget_bytes` is the only record of which arm a run was, and
+    the run directories are deleted after the block. Zero is a meaningful
+    value -- Lock B off -- so a run whose summary has no such key is blank,
+    never zero.
+    """
+
+    def test_the_column_carries_the_arm(self):
+        self.assertIn('session_budget_bytes', pairs.COLUMNS)
+
+    def test_zero_is_written_as_zero_and_a_missing_key_is_blank(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, summary in (
+                    ('run.on', {'session_budget_bytes': 8192}),
+                    ('run.off', {'session_budget_bytes': 0}),
+                    ('run.old', {})):
+                run = Path(tmp) / name
+                (run / 'transcripts').mkdir(parents=True)
+                (run / 'transcripts' / 'c.auto.jsonl').write_text('')
+                body = dict(summary,
+                            cases={'c': {'modes': {'auto': {'checks': {},
+                                                            'reasons': []}}}})
+                (run / 'summary.json').write_text(json.dumps(body))
+            got = {r['run']: r['session_budget_bytes']
+                   for r in pairs.pair_rows(tmp)}
+        self.assertEqual('8192', got['run.on'])
+        self.assertEqual('0', got['run.off'])
+        self.assertEqual('', got['run.old'])
