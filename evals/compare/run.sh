@@ -83,13 +83,18 @@ setup_run() {
     say "FAIL: SESSION_BUDGET_BYTES must be a whole number of bytes: ${SESSION_BUDGET_BYTES}"
     return 1
   fi
+  if [[ ! ${WORKER_MSG_CAP:-0} =~ ^[0-9]+$ ]]; then
+    say "FAIL: WORKER_MSG_CAP must be a whole number of characters: ${WORKER_MSG_CAP}"
+    return 1
+  fi
   # Which arm this run is. Lock B ships off and is turned on by an
   # environment variable, so two runs of the same checkout differ only here;
   # a run that never fired the lock is otherwise indistinguishable from a
   # baseline one (the measured rate is 1 conversation in 14).
   jq --arg only "$ONLY" --arg suite "$SUITE" --arg modes "$MODES" \
      --arg slots "$SLOTS" --argjson absent "$absent" \
-     --argjson budget "${SESSION_BUDGET_BYTES:-0}" '
+     --argjson budget "${SESSION_BUDGET_BYTES:-0}" \
+     --argjson workercap "${WORKER_MSG_CAP:-0}" '
     ($only | split(",") | map(select(length > 0))) as $ids |
     ($modes | split(",") | map(select(length > 0))) as $ms |
     ($slots | split(",") | map(select(length > 0))) as $sl |
@@ -109,7 +114,7 @@ setup_run() {
      # selection: the shelf is out of it whether or not this run named it.
      required:(.cases | map(select(.suite != "X")) | pairs),
      unknown_slots:($sl | map(select(. as $p | $declared | index($p) | not))),
-     session_budget_bytes:$budget}' \
+     session_budget_bytes:$budget, worker_msg_cap:$workercap}' \
     "$CMP/cases.json" >"$MANIFEST" || return 1
   if ! jq -e '.unknown_slots | length == 0' "$MANIFEST" >/dev/null; then
     say "FAIL: no declared case/mode for slot: $(jq -r '.unknown_slots | join(", ")' "$MANIFEST")"
@@ -399,6 +404,11 @@ _claude_call() { # prompt transcript extra-args...
     # baseline run. The treated arm of the cumulative-intake block sets
     # SESSION_BUDGET_BYTES; nothing else does.
     export TOKEN_SHUNT_SESSION_BUDGET_BYTES=${SESSION_BUDGET_BYTES:-0}
+    # The worker cap ships off and is turned on by an environment variable,
+    # so the two arms of that block differ only here. Pinned off otherwise:
+    # the enforcement changes what the parent receives on roughly two
+    # returns in five and its effect is unmeasured.
+    export TOKEN_SHUNT_WORKER_MSG_CAP=${WORKER_MSG_CAP:-0}
     # The coverage instrument records only when this is set, and it is set
     # per run: a caller's exported path would mix two runs' telemetry into
     # one file. Costs nothing and rides along on whatever run happens next.

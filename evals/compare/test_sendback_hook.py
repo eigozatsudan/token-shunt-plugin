@@ -602,6 +602,19 @@ class WorkerTests(HookFixture):
         self.assertEqual(rec['checks']['msg_cap'], 'violation')
         self.assertIn('4000', out['reason'])
 
+    def test_the_record_carries_the_limit_that_was_enforced(self):
+        # The arm's proof. `msg_cap` is scored at the contract's 4000 in both
+        # arms, so it cannot show that the variable reached the hook; an arm
+        # that lost its variable would otherwise look like one where no
+        # report overran. This is recorded on every worker stop, so the first
+        # run of a block settles it -- no waiting for an overrun to occur.
+        os.environ[sh.CAP_ENV] = '4000'
+        rec, _ = sh.decide(self.worker_event(self.line))
+        self.assertEqual(rec['cap_limit'], 4000)
+        os.environ.pop(sh.CAP_ENV, None)
+        rec, _ = sh.decide(self.worker_event(self.line))
+        self.assertEqual(rec['cap_limit'], 0)
+
     def test_a_report_exactly_at_the_cap_is_not_a_violation(self):
         # `>`, not `>=`: the contract says 4000 maximum, so 4000 is allowed.
         os.environ[sh.CAP_ENV] = '4000'

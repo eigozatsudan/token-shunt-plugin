@@ -493,6 +493,65 @@ ONLY=auto-small-files; SUITE=B; setup_run || exit 1
         self.assertNotEqual(0, result.returncode)
         self.assertIn('SESSION_BUDGET_BYTES', result.stdout + result.stderr)
 
+    def _claude_prints_worker_cap(self):
+        return """
+ONLY=''; SUITE=''; setup_run || exit 1
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/claude" <<'CLI'
+#!/bin/bash
+printf '%s' "${TOKEN_SHUNT_WORKER_MSG_CAP-unset}"
+CLI
+chmod +x "$TMP/bin/claude"
+export PATH="$TMP/bin:$PATH"
+"""
+
+    def test_the_worker_cap_is_pinned_off_on_the_baseline(self):
+        # The cap ships off (reviews/worker-cap-enforcement-design-2026-09-20.md).
+        # Same hole as Lock B had: _claude_call unsets every TOKEN_SHUNT_*
+        # name, so without a pass-through the treated arm cannot exist, and
+        # without a pin a caller's export reaches a baseline run.
+        result = self.shell(self._claude_prints_worker_cap() + '''
+export TOKEN_SHUNT_WORKER_MSG_CAP=4000
+run_claude prompt "$TRD/base"
+cat "$TRD/base"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '0')
+
+    def test_the_capped_arm_reaches_the_hooks(self):
+        result = self.shell(self._claude_prints_worker_cap() + '''
+WORKER_MSG_CAP=4000
+run_claude prompt "$TRD/on"
+cat "$TRD/on"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '4000')
+
+    def test_the_manifest_records_the_worker_cap_arm(self):
+        result = self.shell('''
+WORKER_MSG_CAP=4000
+ONLY=auto-small-files; SUITE=B; setup_run || exit 1
+jq -r '.worker_msg_cap' "$MANIFEST"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual('4000', result.stdout.strip())
+
+    def test_the_manifest_records_the_uncapped_arm_as_zero(self):
+        result = self.shell('''
+ONLY=auto-small-files; SUITE=B; setup_run || exit 1
+jq -r '.worker_msg_cap' "$MANIFEST"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual('0', result.stdout.strip())
+
+    def test_an_unusable_worker_cap_stops_the_run(self):
+        result = self.shell('''
+WORKER_MSG_CAP=4k
+ONLY=auto-small-files; SUITE=B; setup_run || exit 1
+''')
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('WORKER_MSG_CAP', result.stdout + result.stderr)
+
     def test_the_hook_log_lands_beside_the_transcript(self):
         # _claude_call unsets every TOKEN_SHUNT_* name, so without this
         # pass-through the coverage instrument records nothing in a

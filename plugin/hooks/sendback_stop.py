@@ -308,6 +308,11 @@ def decide_worker(event):
                      'code_fence': fences['status'],
                      'msg_cap': rc.VIOLATION if over_cap else rc.OK}
     rec['chars'] = len(said)
+    # The enforced limit, not the contract's: `msg_cap` alone cannot show
+    # which arm a run is, because it is scored at 4000 either way. Without
+    # this, an arm whose variable never reached the hook is indistinguishable
+    # from one where no report happened to overrun.
+    rec['cap_limit'] = limit
     rec['items'] = len(check['items'])
     rec['unconfirmed'] = len(demoted)
     claims = [l for l in check['items'] if not rc.vacuous_item(l)]
