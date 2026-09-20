@@ -11,8 +11,9 @@
 ## 動作要件
 
 - Claude Code：`PreToolUse` の入力JSONのトップレベルに `agent_type` を渡す環境が必要です。最低バージョンはマニフェストで固定していません。
-- Bash 4以降と `stat`、`head`、`tail`、`awk` などのUnixコマンド。
-- `PATH` 上の `jq`。未導入の場合、`SessionStart` で案内し、全 `Read`・全 `Bash`・`Agent` / `Task` のフック対象呼び出しを終了コード2で止めます。読み取り以外の Bash（jq のインストールを含む）も対象です。不正な入力JSONも終了コード2になります。
+- Bash 4以降と `stat`、`head`、`tail`、`awk` などのUnixコマンド。**`Bash` のフック（`check-bash-read`）だけが必要とします。** 古い Bash では `Bash` のフック対象呼び出しを終了コード2で止めます。`Read` と `Agent` / `Task` のフックは Python 3 で動くため Bash 4 を必要としません（2026-09-20 に移植）。
+- `PATH` 上の `jq`。**`Bash` のフックだけが必要とします。** 未導入の場合、`SessionStart` で案内し、全 `Bash` のフック対象呼び出しを終了コード2で止めます。読み取り以外の Bash（jq のインストールを含む）も対象です。不正な入力JSONは `Read`・`Bash`・`Agent` / `Task` のいずれでも終了コード2になります（`Read` と `Agent` / `Task` の方は jq とは無関係です）。
+- `PATH` 上の Python 3。`Read` のサイズゲート（`check-file-size`）、`Agent` / `Task` のモデル確認（`check-agent-model`）、bulk-reader の実行時契約、`Grep` の上限、`Stop` / `SubagentStop` の差し戻しがすべて Python 3 のフックです。未導入の場合、これらのフックは起動しません（「依存不足からの復旧・無効化」を参照）。
 - 評価には Python 3、実機比較評価・診断には `timeout` と、認証済みで対象モデルを利用できる `claude` が必要です。
 - ZIPの作成には `zip` または Python 3、作成後の検証には Python 3 または `zipinfo` が必要です。
 
@@ -55,7 +56,7 @@ Spotify の `shunt@portal` とは併用しないでください。他のフッ�
 
 Chat / Coworkへの反映はこのCLIインストール手順の対象外です。特にCoworkはCLIの `~/.claude` ではなく、アカウントに同期されるCustomize設定を使います。別PCやコンテナ内のCLIへのインストールも、デスクトップ側には自動で反映されません。[デスクトップの設定と拡張](https://code.claude.com/docs/en/desktop#extend-claude-code)
 
-token-shunt自体のデスクトップ実機検証は未実施です。プラグインの表示に加えて、実行環境でBash・`jq` が利用できることと、フック入力のトップレベルに `agent_type` が渡されることを確認する必要があります。
+token-shunt自体のデスクトップ実機検証は未実施です。プラグインの表示に加えて、実行環境でBash・`jq`・Python 3 が利用できることと、フック入力のトップレベルに `agent_type` が渡されることを確認する必要があります。
 
 ## 使い方
 
@@ -162,7 +163,7 @@ token-shunt自体のデスクトップ実機検証は未実施です。プラグ
 | `token-shunt:bulk-reader` | 免除 | 免除（現在のエージェント定義ではBashを付与していません） |
 | `token-shunt:code-writer` | 免除 | 免除なし |
 
-モデルが指定できる `tool_input.agent_type` は使いません。免除対象でも `jq` と有効な入力JSONは必要です。
+モデルが指定できる `tool_input.agent_type` は使いません。免除対象でも有効な入力JSONは必要です（`Bash` 側はさらに `jq` も必要です）。
 
 **このフックが強制する範囲**: 1回の委譲で扱うパスは最大3件、最初の Read は必ず `offset=1`（後の領域だけが必要な場合も同じ。以降は実際に返った行の次から連続）、`limit` は正の整数、同時Readの禁止、拒否を含めて合計6回まで。これらは指示ではなく拒否で担保します。bulk-reader の契約状態は同じセッション・エージェントで維持します。Read の完了通知が300秒届かない場合は、その委譲を終了扱いにし、`partial` で停止させます。読み取りの再開や予算のリセットは行いません。状態ロックの取得待ちは250ミリ秒までで、取得できなければフックを失敗させます。
 
@@ -217,7 +218,7 @@ token-shunt自体のデスクトップ実機検証は未実施です。プラグ
 
 ### 依存不足からの復旧・無効化
 
-jq、Bash 4以降、Python 3の導入は、Claude の Bash ツールではなく通常の外部ターミナルで行ってください。導入後、同じ PATH で Claude を再起動します。古い Bash は Read / Bash フックで終了コード2により拒否し、doctor も失敗として報告します。Python 3がない場合は `check-file-size` が bulk-reader の Read を終了コード2で遮断し、契約フックの起動失敗だけで読み取りが通過することを防ぎます。契約フック自体は全 Read の Pre / Post / Failure イベントに登録されているため、Python 3がなければ非ワーカーでも起動に失敗します。その場合の非ワーカーへの影響は、CLIの起動失敗の扱いに依存し、実機では未確認です。`check-grep-bounds` と `check-final-answer` も同じく Python 3 の shebang で動くため、Python 3 がなければ同様に起動しません。起動失敗の扱いはいずれも CLI 依存で実機未確認ですが、**規則が適用されないこと自体は確実**です（フックが遮断を返す機会が無いため、Grep の上限と差し戻しは効かないものとして扱ってください）。SessionStart の警告はこの3件をまとめて告げます。
+jq、Bash 4以降、Python 3の導入は、Claude の Bash ツールではなく通常の外部ターミナルで行ってください。導入後、同じ PATH で Claude を再起動します。jq 不足と古い Bash は `Bash` フックで終了コード2により拒否し、doctor も失敗として報告します。**Python 3がない場合は `check-file-size` 自体が起動しないため、`Read` のサイズゲートは bulk-reader だけでなく全員に対して不在になります**（2026-09-20 の移植以前は、jq さえあれば非ワーカーのサイズゲートは効いていました）。`check-agent-model`、`check-reader-contract`、`check-grep-bounds`、`check-final-answer` も同じく Python 3 の shebang で動くため、Python 3 がなければ同様に起動しません。起動失敗の扱いはいずれも CLI 依存で実機未確認ですが、**規則が適用されないこと自体は確実**です（フックが遮断を返す機会が無いため、Read のサイズゲート、Agent のモデル確認、Grep の上限、差し戻しは効かないものとして扱ってください）。SessionStart の警告はこの3件をまとめて告げます。
 
 ユーザースコープの導入を一時停止する場合も、外部ターミナルで次を実行してから Claude を再起動します。
 

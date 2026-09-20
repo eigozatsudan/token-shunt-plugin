@@ -114,7 +114,10 @@ class ReviewHooksTest(unittest.TestCase):
     def test_unsupported_bash_guard(self):
         # Exercise the exact guard with an injected version; BASH_VERSINFO is
         # readonly, so use a copy replacing only its version expression.
-        for name in ['check-file-size', 'check-bash-read', 'check-jq']:
+        # check-file-size left this list on 2026-09-20: it is python3 now and
+        # has no Bash version to guard. evals/test_hook_dependencies.py holds
+        # the replacement obligation -- that it decides without bash at all.
+        for name in ['check-bash-read', 'check-jq']:
             source = (HOOKS / name).read_text()
             self.assertIn('${BASH_VERSINFO[0]:-0}', source)
             copy = self.root / name

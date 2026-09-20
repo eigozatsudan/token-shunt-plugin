@@ -1,19 +1,41 @@
-#!/usr/bin/env bash
-# Enforce explicit model selection for token-shunt workers only.
-set -eu
-command -v jq >/dev/null 2>&1 || { echo 'token-shunt: jq is required' >&2; exit 2; }
-input=$(cat)
-jq -e -s 'if length != 1 then false else .[0] |
-         if type != "object" then false
-         elif has("tool_input") then (.tool_input | type == "object")
-         else true end end' >/dev/null 2>&1 <<<"$input" || {
-  echo 'token-shunt: hook stdin and tool_input must be objects' >&2; exit 2;
-}
-decision=$(jq -r '
-  (.tool_input.subagent_type == "token-shunt:bulk-reader" or
-   .tool_input.subagent_type == "token-shunt:code-writer") and
-  (.tool_input.model != "haiku" and .tool_input.model != "sonnet")
-' <<<"$input") || { echo 'token-shunt: model validation failed' >&2; exit 2; }
-if [[ $decision == true ]]; then
-  jq -nc --arg reason 'token-shunt: Agent model must be explicitly haiku or sonnet. Resolve --worker-model first (auto starts with haiku); resend the same call with model set. This denied launch is not evidence for escalation.'     '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$reason}}'
-fi
+#!/usr/bin/env python3
+"""Enforce explicit model selection for token-shunt workers only.
+
+PreToolUse on Agent|Task. Pass: exit 0 with empty stdout. Deny: exit 0 with
+the decision JSON. Unreadable stdin: stderr + exit 2.
+
+Ported from bash+jq on 2026-09-20, decisions unchanged: Agent|Task no longer
+needs Bash 4 or jq, only the python3 that Read already required.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hook_event                                          # noqa: E402
+
+WORKERS = ('token-shunt:bulk-reader', 'token-shunt:code-writer')
+MODELS = ('haiku', 'sonnet')
+REASON = ('token-shunt: Agent model must be explicitly haiku or sonnet. '
+          'Resolve --worker-model first (auto starts with haiku); resend the '
+          'same call with model set. This denied launch is not evidence for '
+          'escalation.')
+
+
+def valid(event):
+    """A present `tool_input` has to be an object; an absent one is allowed."""
+    return 'tool_input' not in event or isinstance(event['tool_input'], dict)
+
+
+def main():
+    _, event = hook_event.read_event(
+        'token-shunt: hook stdin and tool_input must be objects', valid)
+    tool_input = event.get('tool_input')
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    if tool_input.get('subagent_type') in WORKERS \
+            and tool_input.get('model') not in MODELS:
+        hook_event.write_deny(REASON)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

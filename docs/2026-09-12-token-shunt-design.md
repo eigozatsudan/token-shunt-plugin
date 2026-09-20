@@ -50,7 +50,7 @@ Spotify の shunt と同じ分離（hooks + skills + workers）だが、Portal /
 | バイト閾値 | `TOKEN_SHUNT_MIN_BYTES` 既定 65536 |
 | 走査予算 | `TOKEN_SHUNT_SCAN_BUDGET_BYTES` 既定 8388608（8MiB）、`TOKEN_SHUNT_SCAN_BUDGET_MS` 既定 2000。判定不能は deny |
 | 単一行 Read | `limit=1` も区間バイト閾値に従う（**例外を置かない**）。単一行が `MIN_BYTES` を超えるなら deny（§9.7） |
-| JSON | `jq` 必須。欠落・不正 JSON は PreToolUse で fail-closed（stdout 空、stderr に理由、exit 2）。SessionStart で 1 回警告する（block 不可） |
+| JSON | 欠落・不正 JSON は PreToolUse で fail-closed（stdout 空、stderr に理由、exit 2）。SessionStart で 1 回警告する（block 不可）。**（2026-09-20: `jq` 必須なのは `check-bash-read` だけ。`check-file-size` / `check-agent-model` は python3 の `json` で読む）** |
 | Read 除外拡張子 | 画像・PDF・`.ipynb` はサイズゲートしない（公式 Read が視覚/ページ/セル経路） |
 | 対象ハーネス | Claude Code のみ |
 
@@ -266,7 +266,7 @@ ZIP 一次成果物は `plugin/` の中身（アーカイブ先頭または一�
 }
 ```
 
-`"args": []` は present なので公式どおり **exec form**（shell 無しで `command` を直接 spawn）。計 7 登録・5 スクリプト（PreToolUse は 4 スクリプト）。`check-reader-contract` は `#!/usr/bin/env python3`、残る 4 本は `#!/usr/bin/env bash` とし、全 5 本に Unix 実行ビットが必須。**（2026-09-15: 11 登録・7 スクリプトに更新。§28 が正本。`check-grep-bounds` と `check-final-answer` も python3。）**`timeout` の単位は秒。
+`"args": []` は present なので公式どおり **exec form**（shell 無しで `command` を直接 spawn）。計 7 登録・5 スクリプト（PreToolUse は 4 スクリプト）。`check-reader-contract` は `#!/usr/bin/env python3`、残る 4 本は `#!/usr/bin/env bash` とし、全 5 本に Unix 実行ビットが必須。**（2026-09-15: 11 登録・7 スクリプトに更新。§28 が正本。`check-grep-bounds` と `check-final-answer` も python3。2026-09-20: `check-file-size` と `check-agent-model` も python3。bash のままなのは `check-bash-read` と `check-jq` の 2 本。）**`timeout` の単位は秒。
 
 公式: タイムアウトした PreToolUse の command hook は tool call を **block しない**（通常の権限フローへ進む = fail-open）。10 秒は上限であり「必ずそれより早く終わる」保証には使えない。走査は区間閾値の早期打ち切りに加え、§8.6 の走査予算（読み取りバイトと経過時間）で打ち切る。判定不能は deny。予算は timeout より短く取る。遅い FS で予算チェックより先に timeout へ達した場合の素通りは既知の限界（§15）。timeout を延ばして全走査する設計にはしない。
 
@@ -275,13 +275,13 @@ Windows PowerShell ツールは対象外（既知の限界）。
 `check-jq`（SessionStart。公式に block 不可、`additionalContext` 可）。**jq を呼んではいけない**（欠落検知そのものが目的。警告 JSON は heredoc で書く）:
 
 1. 依存（Bash 4 以上・`jq`・`python3`）がすべて揃っていれば stdout 空、exit 0。
-2. 欠けているものがあれば exit 0 で次を出す（セッションは止めない。Bash/jq 不足は PreToolUse 側が exit 2 で Read/Bash を止める。Python 3 不足は `check-file-size` が bulk-reader の Read を exit 2 で止める）。**最初の1件で打ち切らず、欠落している依存をすべて1つの `additionalContext` に列挙する**（1件ずつ知らせると運用者がセッションを繰り返して直すことになる）:
+2. 欠けているものがあれば exit 0 で次を出す（セッションは止めない。**2026-09-20 改訂:** Bash 4 / jq 不足は PreToolUse 側が exit 2 で **Bash だけ**を止める。Python 3 不足では `check-file-size` が起動できず、**Read のサイズゲートが全員に対して不在**になる —— 移植前は jq さえあれば非ワーカーには効いていた）。**最初の1件で打ち切らず、欠落している依存をすべて1つの `additionalContext` に列挙する**（1件ずつ知らせると運用者がセッションを繰り返して直すことになる）:
 
 ```json
 {
   "hookSpecificOutput": {
     "hookEventName": "SessionStart",
-    "additionalContext": "token-shunt: jq is not on PATH. PreToolUse hooks fail-closed (exit 2) on every Read and Bash until jq is installed. Python 3 is required for the bulk-reader runtime contract. Bulk-reader Reads remain blocked until it is available."
+    "additionalContext": "token-shunt: jq is not on PATH. The Bash PreToolUse hook fails closed (exit 2) on every Bash call until jq is installed. Python 3 is required for the Read size gate, the Agent model check, the bulk-reader runtime contract, the Grep bound, and the Stop/SubagentStop send-back. None of those hooks start without it, so treat every one of those rules as not applied."
   }
 }
 ```
@@ -317,10 +317,10 @@ Pre の `tool_input.file_path` は絶対パス、`offset` は整数（既定 1�
 
 ## 8. フック共通
 
-サイズ検査の Bash スクリプト `check-file-size` / `check-bash-read` の共通処理（PreToolUse 全体はこの 2 本に `check-agent-model` / `check-reader-contract` を加えた 4 本。`check-jq` は §7）:
+サイズ検査の `check-file-size` / `check-bash-read` の共通処理（PreToolUse 全体はこの 2 本に `check-agent-model` / `check-reader-contract` を加えた 4 本。`check-jq` は §7）:
 
-1. `command -v jq >/dev/null` でなければ stderr に `token-shunt: jq is required` を書き、stdout 空、exit 2。
-2. stdin を JSON として `jq` で読む。失敗も exit 2。
+1. `check-bash-read` のみ: `command -v jq >/dev/null` でなければ stderr に `token-shunt: jq is required` を書き、stdout 空、exit 2。**（2026-09-20: `check-file-size` は python3 へ移植したので jq を呼ばない。この項は Bash ゲートだけの規則になった）**
+2. stdin を JSON として読む（`check-bash-read` は `jq`、`check-file-size` は python3 の `json`）。失敗はどちらも stderr に理由を書き、stdout 空、exit 2。
 3. 環境変数:
    - `TOKEN_SHUNT_MIN_LINES`: 空または非整数（符号付き整数以外）なら 350。整数ならその値。`0` は 0。負は 350。
    - `TOKEN_SHUNT_MIN_BYTES`: 同様。既定 65536。負は 65536。
@@ -532,7 +532,7 @@ tools: Read, Write, Grep, Glob
 
 | id | 対象 | 期待 |
 |---|---|---|
-| jq-missing | PATH から jq を外す | exit 2、stdout に決定 JSON を出さない |
+| jq-missing | PATH から jq を外す | `check-bash-read` は exit 2、stdout に決定 JSON を出さない。**（2026-09-20: `check-file-size` は jq 無しでも判定する。`evals/test_hook_dependencies.py` が pass 側と deny 側の両方を固定する）** |
 | read-small | 349 行かつ 64KiB 未満 | 通過 |
 | read-over-lines | 351 行 | deny |
 | read-minify-1-line | 1 行 70KiB、limit なし | deny |
@@ -790,7 +790,7 @@ Agent 結果の `totalTokens` は記録してよいが `usage_tree` の代用に
 - 親への出力境界は子の最終メッセージ契約。引用やコードフェンスが返れば親ノイズになる。code-writer も子の Write と短い返答に依存し、スクリプトによる fence 除去・出力加工はない
 - 出荷物は「親への本文流入を抑える。費用削減は未証明」と表示する。費用をうたう文面は §26.5 の実測が direct より悪化していないときに限る。隔離合格と費用回帰を別の製品版にしない。manifest / 配布説明も同じにする
 
-- jq 必須。`command -v jq`。欠落時は SessionStart が警告し、PreToolUse は全 Read/Bash を exit 2 で止める
+- jq 必須（2026-09-20 以降は `check-bash-read` のみ）。`command -v jq`。欠落時は SessionStart が警告し、PreToolUse は全 Bash を exit 2 で止める。Read と Agent/Task は python3 に依存し、python3 が無ければ止まるのではなく規則が不在になる
 - `shunt@portal` と同時に有効にしない（他プラグインの deny が子の Read を殺す）
 - 親コンテキスト隔離と推定 API 費用の削減を目指す。auto は Haiku を第一候補にし必要時だけ Sonnet。削減率は比較結果で示し、定額料金の減額や請求額 90% 減を保証しない
 - シェルの引用外プロセス置換は拒否する。既知readerの未解決glob・tilde・braceオペランドは、出力隔離またはバイト上限が確認できる場合を除いて拒否する。先頭cdの追跡を失った後の既知readerも拒否する。制御構文・グループ化・wrapper経由の読み取りは依然対象外であり、完全なシェル制御ではない。

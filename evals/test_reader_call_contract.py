@@ -432,7 +432,7 @@ class ScanBudgetContractTests(unittest.TestCase):
                               reason)
                 self.assertNotIn('size unknown', reason)
 
-    def test_unobtainable_size_renders_size_unknown(self):
+    def broken_stat(self):
         # Control the stat failure directly instead of hunting for a file type
         # whose size cannot be read: a stub earlier on PATH makes file_size
         # fail while the operand itself stays valid.
@@ -440,12 +440,36 @@ class ScanBudgetContractTests(unittest.TestCase):
         stub.mkdir()
         (stub / 'stat').write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
         (stub / 'stat').chmod(0o755)
+        return '%s:%s' % (stub, self.env['PATH'])
+
+    def test_unobtainable_size_renders_size_unknown(self):
+        # 2026-09-20: check-file-size measures with os.stat and has no
+        # external `stat` left to stub, so the Bash gate is what still
+        # exercises the rendering of a size that cannot be read. The Read
+        # hook's half of this case is the next test.
         decision, reason = self.run_hook(
-            'check-file-size', {'file_path': 'tiny.txt'},
-            PATH='%s:%s' % (stub, self.env['PATH']))
+            'check-bash-read', {'command': 'cat tiny.txt'},
+            PATH=self.broken_stat())
         self.assertEqual(decision, 'deny')
         self.assertIn(MARKERS[0], reason)
         self.assertIn('%s (size unknown)' % self.tiny, reason)
+
+    def test_the_read_hook_no_longer_consults_the_stat_command(self):
+        # The same stub that makes the Bash gate report "size unknown" must
+        # leave the Read gate's own measurements untouched: both sides of
+        # its decision, so a hook that answered one way for everything
+        # could not pass this.
+        big = self.root / 'big.txt'
+        big.write_bytes(b'x\n' * 200000)
+        path = self.broken_stat()
+        decision, _ = self.run_hook(
+            'check-file-size', {'file_path': 'tiny.txt'}, PATH=path)
+        self.assertEqual(decision, 'pass')
+        decision, reason = self.run_hook(
+            'check-file-size', {'file_path': 'big.txt'}, PATH=path)
+        self.assertEqual(decision, 'deny')
+        self.assertIn('%s (%d B)' % (big, big.stat().st_size), reason)
+        self.assertNotIn('size unknown', reason)
 
     def test_time_budget_is_not_templated(self):
         decision, reason = self.run_hook(

@@ -218,6 +218,17 @@ class RuntimeHookTests(unittest.TestCase):
                 self.assertNotIn('Traceback', result.stderr)
 
     def test_registered_read_gate_without_python(self):
+        """Without python3 the whole Read chain fails to launch (2026-09-20).
+
+        check-file-size used to be bash+jq, so a missing python3 still left
+        it running and it answered a bulk-reader Read with exit 2 -- the
+        contract hook could not be skipped by removing python3. It is
+        python3 itself now, so every hook registered on Read fails to start,
+        for every agent. None of them returns a decision, which is the part
+        that is certain: the Read size gate and the reader contract are then
+        absent, not enforced. How the CLI treats a hook that fails to launch
+        is unverified on a real harness (README 「依存不足からの復旧・無効化」).
+        """
         hooks = json.loads((path.parent / 'hooks.json').read_text())['hooks']['PreToolUse']
         commands = [h['command'] for entry in hooks if entry['matcher'] == 'Read'
                     for h in entry['hooks']]
@@ -227,14 +238,17 @@ class RuntimeHookTests(unittest.TestCase):
                 os.symlink(shutil.which(name), Path(directory) / name)
             env = dict(os.environ, PATH=directory,
                        CLAUDE_PLUGIN_ROOT=str(path.parent.parent))
-            for agent, blocked in (('token-shunt:bulk-reader', True),
-                                   ('token-shunt:code-writer', False), ('parent', False)):
+            for agent in ('token-shunt:bulk-reader', 'token-shunt:code-writer',
+                          'parent'):
                 event = {'agent_type': agent, 'tool_input': {}}
-                results = [subprocess.run(['/bin/bash', '-c', command],
-                    input=json.dumps(event), text=True, capture_output=True, env=env)
-                    for command in commands]
-                self.assertEqual(blocked, any(r.returncode == 2 or
-                    '"permissionDecision":"deny"' in r.stdout.replace(' ', '') for r in results))
+                for command in commands:
+                    result = subprocess.run(['/bin/bash', '-c', command],
+                        input=json.dumps(event), text=True,
+                        capture_output=True, env=env)
+                    with self.subTest(agent=agent, command=command):
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertNotIn('"permissionDecision"',
+                                         result.stdout.replace(' ', ''))
 
     def test_parallel_processes_share_budget_and_pending_state(self):
         with tempfile.TemporaryDirectory() as directory:

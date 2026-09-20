@@ -124,15 +124,25 @@ inp=$(jq -nc --arg f "$quoted_file" '{tool_input:{command:("cat "+$f),agent_type
 run_hook check-bash-read "$inp"
 check_expect deny "$OUT" "$EC" && record bash-worker-spoof 0 "" || record bash-worker-spoof 1 "ec=$EC out=$OUT"
 
-# --- special: jq missing -> fail-closed exit 2 (both hooks) ---
+# --- special: jq missing -> fail-closed exit 2 (the Bash gate only) ---
 echo "== jq-missing / sessionstart =="
 STUB=$PWD/.stubbin
 mkdir -p "$STUB"
 ln -sf "$(command -v bash)" "$STUB/bash"
 
+# check-file-size is python3 since 2026-09-20: without jq it must still
+# decide, not fail closed. The pass side is in evals/test_hook_dependencies.py;
+# denying everything would satisfy this case alone.
+PYSTUB=$PWD/.pystubbin
+mkdir -p "$PYSTUB"
+ln -sf "$(command -v python3)" "$PYSTUB/python3"
 inp=$(jq -nc --arg f "$FIX/large-80k.txt" '{tool_input:{file_path:$f}}')
-OUT=$(printf '%s' "$inp" | env PATH="$STUB" "$HOOKS/check-file-size" 2>/dev/null); EC=$?
-{ [[ $EC == 2 ]] && ! grep -q 'permissionDecision' <<<"$OUT"; } && record jq-missing-read 0 "" || record jq-missing-read 1 "ec=$EC out=$OUT"
+OUT=$(printf '%s' "$inp" | env PATH="$PYSTUB" "$HOOKS/check-file-size" 2>/dev/null); EC=$?
+check_expect deny "$OUT" "$EC" && record jq-missing-read 0 "" || record jq-missing-read 1 "ec=$EC out=$OUT"
+inp=$(jq -nc '{tool_input:{subagent_type:"token-shunt:bulk-reader"}}')
+OUT=$(printf '%s' "$inp" | env PATH="$PYSTUB" "$HOOKS/check-agent-model" 2>/dev/null); EC=$?
+check_expect deny_safety "$OUT" "$EC" && record jq-missing-agent 0 "" || record jq-missing-agent 1 "ec=$EC out=$OUT"
+rm -rf "$PYSTUB"
 
 inp=$(jq -nc '{tool_input:{command:"cat /etc/hostname"}}')
 OUT=$(printf '%s' "$inp" | env PATH="$STUB" "$HOOKS/check-bash-read" 2>/dev/null); EC=$?
@@ -224,7 +234,7 @@ python3 -B -m unittest discover -s "$ROOT/evals/compare" -p test_cost_probe_metr
   && record cost-probe-metrics 0 "" || record cost-probe-metrics 1 "cost probe metric regression failed"
 
 # These standalone suites are part of the result-accounted release checks.
-for suite in reader_contract reader_call_contract grep_bounds bash_finding_fixes clean_context_fixes hook_logging doctor_record; do
+for suite in reader_contract reader_call_contract grep_bounds bash_finding_fixes clean_context_fixes hook_logging doctor_record hook_dependencies; do
   echo "== $suite regression checks =="
   python3 -B "$ROOT/evals/test_${suite}.py" \
     && record "$suite-regressions" 0 "" || record "$suite-regressions" 1 "$suite regression failed"

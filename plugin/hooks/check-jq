@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
 # token-shunt SessionStart hook (design §7).
 # Warns once about every missing dependency. Cannot block SessionStart;
-# PreToolUse hooks fail-closed (exit 2) on every Read/Bash/Agent/Task without jq.
+# the Bash PreToolUse hook fails closed (exit 2) on every Bash call without
+# jq or without Bash 4 (check-file-size and check-agent-model were ported to
+# python3 on 2026-09-20, so Read and Agent/Task no longer need either).
 # This script must not invoke jq: detecting its absence is the point.
+# It must not need python3 either: that is one of the things it reports.
 export LC_ALL=C
 
 missing=""
 add() { missing="${missing:+$missing }$1"; }
 
 if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
-  add 'Bash 4 or newer is required. Read and Bash hooks block until a supported Bash is on PATH.'
+  add 'Bash 4 or newer is required. The Bash hook blocks until a supported Bash is on PATH.'
 fi
 
 if ! command -v jq >/dev/null 2>&1; then
-  add 'jq is not on PATH. PreToolUse hooks fail-closed (exit 2) on every Read, Bash, Agent, and Task until jq is installed.'
+  add 'jq is not on PATH. The Bash PreToolUse hook fails closed (exit 2) on every Bash call until jq is installed.'
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
-  add 'Python 3 is required for the bulk-reader runtime contract, the Grep bound, and the Stop/SubagentStop send-back. Bulk-reader Reads remain blocked; the Grep bound and the Stop send-back do not start, so treat those rules as not applied.'
+  add 'Python 3 is required for the Read size gate, the Agent model check, the bulk-reader runtime contract, the Grep bound, and the Stop/SubagentStop send-back. None of those hooks start without it, so treat every one of those rules as not applied.'
 fi
 
 [ -z "$missing" ] && exit 0

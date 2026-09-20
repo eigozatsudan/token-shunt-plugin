@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -117,9 +118,38 @@ class ScanBudgetHooksTest(unittest.TestCase):
         result = self.read('huge.txt', limit=1)
         self.assertEqual(result['permissionDecision'], 'deny')
 
+    def test_the_read_hook_cannot_materialise_the_whole_file(self):
+        # check-file-size is python3 since 2026-09-20 and has no awk or head
+        # to wrap, so bound the process instead of watching its helpers: the
+        # address space is capped far below the fixture, and an unbounded
+        # read would fail rather than report a scanned prefix. The reported
+        # counter alone would not show this -- a failed read denies too --
+        # so the exact 1025 is what separates "scanned the bound" from
+        # "fell over". The fixture is sparse: it costs no disk.
+        sparse = self.root / 'sparse.txt'
+        with sparse.open('wb') as handle:
+            handle.write(b'first\n')
+            handle.truncate(4 * 1024 ** 3)
+
+        def cap_address_space():
+            resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024,) * 2)
+
+        proc = subprocess.run(
+            [str(HOOKS / 'check-file-size')], env=self.env, cwd=self.root,
+            input=json.dumps({'tool_input': {'file_path': str(sparse),
+                                             'offset': 2, 'limit': 1}}),
+            text=True, capture_output=True, preexec_fn=cap_address_space,
+            timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        reason = json.loads(proc.stdout)['hookSpecificOutput'][
+            'permissionDecisionReason']
+        self.assertIn('read_bytes=1025/1024', reason)
+
     def test_awk_never_receives_entire_huge_line(self):
         # Observe actual input fed to the line parser, independently of the
-        # hook's reported counters. The observer buffers only this 1MiB fixture.
+        # hook's reported counters. The observer buffers only this 1MiB
+        # fixture. check-bash-read is the remaining awk/head pipeline; the
+        # Read hook's equivalent bound is the test above.
         real_awk = shutil.which('awk')
         bindir = self.root / 'bin'
         bindir.mkdir()
@@ -148,8 +178,7 @@ class ScanBudgetHooksTest(unittest.TestCase):
             'raise SystemExit(proc.returncode)\n')
         head_wrapper.chmod(0o755)
         self.env['PATH'] = str(bindir) + os.pathsep + self.env['PATH']
-        for invoke in [lambda: self.read('huge.txt', offset=2, limit=1),
-                       lambda: self.bash('head -n 1 huge.txt')]:
+        for invoke in [lambda: self.bash('head -n 1 huge.txt')]:
             log.write_text('')
             source_log.write_text('')
             invoke()
