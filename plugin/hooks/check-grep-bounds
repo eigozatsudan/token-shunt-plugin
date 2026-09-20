@@ -14,18 +14,22 @@ the state file. Failures exit 2: a rule that cannot be evaluated must not
 silently allow the call it was added to bound.
 """
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import grep_bounds as gb                                  # noqa: E402
 
 
 def state_path(event):
+    # Imported here, not at module scope: `tempfile` pulls in `shutil`
+    # and `hashlib` loads `_hashlib`, together about 10 ms of the ~38 ms
+    # a hook invocation costs, and most invocations never build a state
+    # path at all (reviews/hook-startup-cost-2026-09-20.md).
+    import hashlib
+    import tempfile
     session, agent = event.get('session_id'), event.get('agent_id')
     if not isinstance(session, str) or not session:
         raise ValueError('grep bounds require session_id')

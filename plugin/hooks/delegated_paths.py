@@ -22,12 +22,10 @@ This prevents; it does not judge. Whether the answer came from the worker is
 `parent_no_read`'s question, in the eval.
 """
 import errno
-import hashlib
 import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 
 WORKERS = ('token-shunt:bulk-reader', 'token-shunt:code-writer')
 TOOLS = ('Agent', 'Task')
@@ -69,12 +67,18 @@ def launched(response):
 
 
 def state_root(root=None):
+    # Imported here, not at module scope: `tempfile` pulls in `shutil`
+    # and `hashlib` loads `_hashlib`, together about 10 ms of the ~38 ms
+    # a hook invocation costs, and most invocations never build a state
+    # path at all (reviews/hook-startup-cost-2026-09-20.md).
+    import tempfile
     return Path(root) if root else (
         Path(tempfile.gettempdir()) / ('token-shunt-delegated-%s' % os.getuid()))
 
 
 def state_file(session, root=None):
     """Where this session's locked paths live, or None if unusable."""
+    import hashlib
     if not isinstance(session, str) or not session:
         return None
     base = state_root(root)

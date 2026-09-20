@@ -7,13 +7,11 @@ An expired pending result stops the invocation; elapsed time cannot prove the
 underlying Read has finished and never authorizes another concurrent Read.
 """
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -153,6 +151,12 @@ def transition(state, event):
 
 
 def main():
+    # Imported here, not at module scope: `tempfile` pulls in `shutil`
+    # and `hashlib` loads `_hashlib`, together about 10 ms of the ~38 ms
+    # a hook invocation costs, and most invocations never build a state
+    # path at all (reviews/hook-startup-cost-2026-09-20.md).
+    import hashlib
+    import tempfile
     event = json.load(sys.stdin)
     if not isinstance(event, dict):
         raise ValueError('hook stdin must be an object')

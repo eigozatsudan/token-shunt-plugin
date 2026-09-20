@@ -27,7 +27,6 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 
 import delegated_paths
 
@@ -72,6 +71,11 @@ EMPTY = {'bytes': 0, 'reads': 0, 'pending': []}
 
 
 def state_root(root=None):
+    # Imported here, not at module scope: `tempfile` pulls in `shutil`
+    # and `hashlib` loads `_hashlib`, together about 10 ms of the ~38 ms
+    # a hook invocation costs, and most invocations never build a state
+    # path at all (reviews/hook-startup-cost-2026-09-20.md).
+    import tempfile
     return Path(root) if root else (
         Path(tempfile.gettempdir()) / ('token-shunt-intake-%s' % os.getuid()))
 

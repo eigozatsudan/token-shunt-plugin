@@ -17,12 +17,10 @@ counts that section 4.1 uses as evidence of resumption. The record is what
 the trial reads afterwards; the hook itself concludes nothing about why a
 parent did or did not resume.
 """
-import hashlib
 import json
 import os
 import re
 import sys
-import tempfile
 
 import sendback_retention as rc
 import sendback_session as se
@@ -362,6 +360,12 @@ def block_reason(lost):
 
 def relapse_state_path(session_id):
     """The private file holding this session's relapse budget, or None."""
+    # Imported here, not at module scope: `tempfile` pulls in `shutil`
+    # and `hashlib` loads `_hashlib`, together about 10 ms of the ~38 ms
+    # a hook invocation costs, and most invocations never build a state
+    # path at all (reviews/hook-startup-cost-2026-09-20.md).
+    import hashlib
+    import tempfile
     if not isinstance(session_id, str) or not session_id:
         return None
     # TMPDIR is read per call, not through tempfile's cached value: the

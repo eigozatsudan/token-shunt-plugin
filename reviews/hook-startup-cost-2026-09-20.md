@@ -75,12 +75,31 @@
 
 | レバー | 実測の効き | 危険 |
 |---|---|---|
-| `tempfile` / `hashlib` の import を使用箇所へ遅延 | **約 10 ms/回（25%）** | 永続状態を足さず、差し戻しを飛ばす失敗様態も無い |
+| `tempfile` / `hashlib` の import を使用箇所へ遅延 | **2 フックで 9〜12 ms/回**（下表） | 永続状態を足さず、差し戻しを飛ばす失敗様態も無い |
 | `python3 -S`（site 無効） | 4.2 ms/回 | import 解決を壊しうる。要検証 |
 | 起動マーカーによる早期 exit（③） | 0.9 ms/回 | 新しい永続状態。差し戻しが静かに消えうる |
 
+### import 遅延を 5 モジュールに当てた結果（30 回 × 3 の実測）
+
+**机上の到達条件の予測は 2 行外れた。** 当初「状態パス生成がホットパスか」で
+効き目を予測したが、実際に効くかを決めるのは **そのイベントで状態パスに
+到達するか** である。
+
+| フック | 予測 | 前 (ms) | 後 (ms) | 実際 |
+|---|---|---|---|---|
+| `check-final-answer` | 効く | 38〜48 | **30〜31** | **効く** |
+| `check-intake-budget` | 効かない | 38〜40 | **26〜27** | **効く**（予測が外れた） |
+| `check-reader-contract` | 効く | 38〜44 | 39〜42 | **変化なし**（予測が外れた） |
+| `check-delegated-read` | 効かない | 40〜42 | 41〜49 | 変化なし |
+| `check-grep-bounds` | 条件付き | 41〜47 | 39〜42 | 雑音に埋もれる |
+
+`check-intake-budget` は targeted Read では判定前に返るので状態パスに到達しない。
+`check-reader-contract` は親で早期 return しても、フック自体が読む他のモジュールの
+import が残る。**効いた 2 件だけを成果とし、残り 3 件は「変化なし」と書く。**
+遅延自体に害は無いので戻していないが、5 件分を積算しない。
+
 同じ形（`tempfile` / `hashlib` を状態パス生成のためだけに module 先頭で import）は
-5 つのモジュールにある —— `sendback_stop.py`、`delegated_paths.py`、
+5 つのモジュールにあった —— `sendback_stop.py`、`delegated_paths.py`、
 `intake_ledger.py`、`check-grep-bounds`、`check-reader-contract`。
 
 **重さの本体は Stop フックではない。** Python フックは 1 本あたり 26〜43 ms で、
