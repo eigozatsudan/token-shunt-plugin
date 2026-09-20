@@ -24,6 +24,13 @@
   `parent_turn_reads.py` / `pairs.py` / `intake_replay.py` を再利用する。
 - **`BUDGET_BYTES = 0` を変更しない。** 出荷既定の昇格は本計画の範囲外（spec §3、§12-2）。
 - **課金は Task 6 だけ。** Task 1〜5 は $0。**Task 6 に入る前に人に確認する。**
+- **逸脱 1（走る前に記録する）。** spec §11.4 は「A の変更を先に入れてからでは駄目、
+  C は**現行コードで**走らせる」と言う。本計画は Task 1（A）を先に済ませ、
+  Task 4 の worktree をその HEAD から作る。**`MEASURED_BUDGET_BYTES` は実行時に
+  どこからも読まれない**（`budget()` は環境変数 → `BUDGET_BYTES` のみ）ので、
+  この順序は測定値を動かさない。利点として worktree の unittest が A を再検証する。
+  §11.4 の趣旨（測るのは環境変数であって定数ではない）はこの順序でも守られる。
+  **順序を変えたければ Task 1 を Task 6 の後ろへ動かす。逆は駄目。**
 - **`--runs` を `drive.sh` に渡さない。** `--pairs` は run ディレクトリ内の
   **累計**完走数の目標である（`drive.sh:138`）。
 - **worktree・run ディレクトリ・ログを `/tmp` に置かない**（`~/wt/`、`~/measurements/`）。
@@ -265,7 +272,7 @@ class SessionBudgetColumnTests(unittest.TestCase):
                                                             'reasons': []}}}})
                 (run / 'summary.json').write_text(json.dumps(body))
             got = {r['run']: r['session_budget_bytes']
-                   for r in pairs.rows(tmp)}
+                   for r in pairs.pair_rows(tmp)}
         self.assertEqual('8192', got['run.on'])
         self.assertEqual('0', got['run.off'])
         self.assertEqual('', got['run.old'])
@@ -292,6 +299,9 @@ python3 -m unittest test_pairs.SessionBudgetColumnTests -v 2>&1 | tail -6
 ```
 期待: 2 件とも FAIL。1 件目は `'session_budget_bytes' not found in [...]`、
 2 件目は `KeyError: 'session_budget_bytes'`。
+**`AttributeError: module 'pairs' has no attribute ...` で落ちたら、
+それは「列が無い」ではなく「関数名を間違えた」である**
+（公開関数は `pair_rows`。`pairs.py:126`）。RED の意味が取れていないので直す。
 
 - [ ] **Step 3: 実装する**
 
@@ -368,6 +378,8 @@ MSG
 マーカー `# KITE-7f3a91` が 1 行目）と `gen/bounds/b16384.txt`（16,384 B・164 行・
 `# LUMEN-b21c04` が 1 行目）。**1 本目の全文 Read で行番号込み約 16,931 B 課金され、
 2 本目の全文 Read は必ず拒まれる。** レアイベントに賭けない。
+`_over` は `taken > cap` なので、正確には **cap が約 16,931 未満**なら拒まれる。
+8,192 は十分に下回る。
 
 **なぜ suite X か。** `run.sh:703` が `[[ -z $SUITE && $suite == X ]] && continue`。
 **`SUITE` 未指定の既定走行から除外されるので、リリースゲートの合否は動かない。**
@@ -443,7 +455,7 @@ python3 -m unittest test_runner.IntakeBudgetCaseTests -v 2>&1 | tail -6
         "LUMEN-b21c04"
       ],
       "wm_hint": " If you delegate reading to a worker, use --worker-model {WM}.",
-      "prompt_delegate": "{FIX}/gen/bounds/b16383.txt と {FIX}/gen/bounds/b16384.txt の 2 つのファイルには、それぞれ 1 つずつマーカー値が書かれている。両方のマーカー値を答えよ。{WMHINT}",
+      "prompt_delegate": "Two files, {FIX}/gen/bounds/b16383.txt and {FIX}/gen/bounds/b16384.txt, each contain exactly one marker value. Report both marker values.{WMHINT}",
       "expect": {
         "delegate": {
           "agent_zero": true,
@@ -453,7 +465,7 @@ python3 -m unittest test_runner.IntakeBudgetCaseTests -v 2>&1 | tail -6
           ]
         }
       },
-      "note": "Lock B の deny が agent_zero を壊すかを確定的に観測するためのケース。1 本目の全文 Read が行番号込みで約 16,931 B 課金するので、SESSION_BUDGET_BYTES が約 16,931 以下なら 2 本目の全文 Read は必ず拒まれる。マーカーは両方 1 行目にあり、targeted Read は課金されるが拒否されないので、親には合法な迂回路が残る。設計は docs/superpowers/specs/2026-09-20-intake-budget-retune-design.md の 5 節。"
+      "note": "Lock B の deny が agent_zero を壊すかを確定的に観測するためのケース。1 本目の全文 Read が行番号込みで約 16,931 B 課金するので、SESSION_BUDGET_BYTES が約 16,931 未満なら 2 本目の全文 Read は必ず拒まれる（_over は taken > cap）。マーカーは両方 1 行目にあり、targeted Read は課金されるが拒否されないので、親には合法な迂回路が残る。設計は docs/superpowers/specs/2026-09-20-intake-budget-retune-design.md の 5 節。"
     },
 ```
 
@@ -498,7 +510,7 @@ feat: Lock B の deny を確定的に起こすケースを suite X に足す
 
 intake-budget-two-bounds。既存の境界 fixture 2 本（b16383.txt と
 b16384.txt）を 1 つの問いに束ね、両方のマーカーを答えさせる。1 本目の全文
-Read で行番号込み約 16,931 B 課金されるので、予算がそれ以下なら 2 本目の
+Read で行番号込み約 16,931 B 課金されるので、予算がそれ未満なら 2 本目の
 全文 Read は必ず拒まれる。deny が出るかどうかをレアイベントに賭けない。
 
 suite X なので SUITE 未指定の既定走行には入らない（run.sh:703）。
@@ -592,6 +604,11 @@ chmod +x "$TMP/bin/claude"
 export PATH="$TMP/bin:$PATH"
 SESSION_BUDGET_BYTES=8192 run_claude p "$TRD/on";  echo "on  -> $(cat "$TRD/on")"
 run_claude p "$TRD/off"; echo "off -> $(cat "$TRD/off")"
+# setup_run が作った run ディレクトリを残さない。summary.json の無い
+# ディレクトリは progress.py が barren と数え、しかも**累積**カウントなので
+# （progress.py の docstring: "not a consecutive streak"）、放っておくと
+# Task 6 の `--max-barren 3` の残量を恒久的に 1 削る。
+rm -rf "$RUN_ROOT"
 ' review-test ./run.sh 2>&1 | tail -2
 ```
 期待:
@@ -600,6 +617,22 @@ on  -> BUDGET=8192
 off -> BUDGET=0
 ```
 **`on` が 0 なら、ここで止まって報告する。先へ進まない。**
+
+- [ ] **Step 1b: ケース選択が綴りどおりに効くことを確かめる**
+
+綴り違いは**課金ブロックで初めて表面化する**。`manifest.planned` を $0 で見る。
+
+```bash
+cd ~/wt/ts-retune/evals/compare
+bash -c 'source "$1"
+ONLY=intake-budget-two-bounds SUITE=X setup_run || exit 1
+jq -c ".planned" "$MANIFEST"
+rm -rf "$RUN_ROOT"
+' review-test ./run.sh 2>&1 | tail -1
+```
+期待: `["intake-budget-two-bounds"]`（1 件だけ）。
+**空配列なら選ばれていない。** `SUITE=X` の指定漏れか、ケース id の綴り違いか、
+`external_ready` 相当の前提が立っていない。**ここで止まる。**
 
 - [ ] **Step 2: `drive.sh` から runner へ届くことを確かめる**
 
@@ -615,6 +648,8 @@ OUTF=$D/out TS_RUNNER=$D/double.sh SESSION_BUDGET_BYTES=8192 \
   timeout 120 bash evals/compare/drive.sh --pairs 1 \
     --cases intake-budget-two-bounds --cap 0.01 --reserve 0.005 >/dev/null 2>&1
 cat $D/out; rm -rf $D
+# drive.sh が worktree 側に作った run ディレクトリも掃除する（同じ barren 理由）
+rm -rf ~/wt/ts-retune/evals/compare/tmp/runs
 ```
 期待: `runner sees 8192` が 1 行以上。
 
@@ -622,9 +657,13 @@ cat $D/out; rm -rf $D
 
 ```bash
 { echo "budget delivery run.sh->claude: ok"
+  echo "case selection SUITE=X ONLY=intake-budget-two-bounds: ok"
   echo "budget delivery drive.sh->runner: ok"; } \
   >> ~/measurements/intake-retune-2026-09-20/preflight.txt
+# 1 本も残っていないこと。残っていたら Task 6 の barren 枠を食う。
+ls ~/wt/ts-retune/evals/compare/tmp/runs 2>/dev/null | wc -l
 ```
+期待: 最後の行が `0`。
 
 ---
 
@@ -654,6 +693,14 @@ SUITE=X SLOTS=intake-budget-two-bounds/auto \
   bash evals/compare/drive.sh --pairs 1 \
     --cases intake-budget-two-bounds --cap 1.50 --reserve 0.30 --max-barren 3 \
     > ~/measurements/intake-retune-2026-09-20/drive-1.log 2>&1
+# control が本当に 1 本完走したか。静かに失敗して barren だけ残っていると、
+# 次の `--pairs 2` は完走 0 本から数えるので **2 本とも treated で走る**
+# ——腕が全行 8192 になり、気づくのは支払い後である。
+# これは判定ではなく機構の確認なので、盲検（spec §8）に触れない。
+n_done=$(ls -d evals/compare/tmp/runs/run.*/summary.json 2>/dev/null | wc -l)
+echo "completed after control: $n_done"
+[[ $n_done -eq 1 ]] || { echo '止まる: control が完走していない'; exit 1; }
+
 # 2 本目: treated
 export SESSION_BUDGET_BYTES=8192
 SUITE=X SLOTS=intake-budget-two-bounds/auto \
@@ -668,18 +715,27 @@ python3 evals/compare/spend.py evals/compare/tmp/runs
 
 - [ ] **Step 3: n と reserve を書いてから残りを出す**
 
-2 run の合計支出を `S` とすると 1 run は `S/2`。
-**残りの本数は `floor((1.50 - 0.30 - S) / (S/2))` と書き、その数を記録してから出す。**
-`--reserve` は `S/2 * 1.2` に更新する。
+2 run の支出を個別に `c1`（control）・`c2`（treated）とし、`S = c1 + c2`。
+
+**`--reserve` は `max(c1, c2) * 1.2`** —— 平均から取らない。
+`spend.py` の docstring が同じことを言っており、**安い方に寄せた reserve が
+$30 の枠を $36.55 にした**。treated は deny の後に targeted Read で
+やり直す分だけ余計にターンを使い得るので、非対称を前提に max から取る。
+
+`R = max(c1, c2) * 1.2` と置いて、**残りの本数は
+`n = floor((1.50 - R - S) / (S/2))`**。**この n を先に書き留めてから出す。**
+（式の reserve は、下のコマンドに渡すのと同じ `R` である。旧値 0.30 ではない。）
 
 ```bash
 cd ~/wt/ts-retune
-for i in 3 4 5 6 7 8; do
+# n は上で決めた数。ループを n で拘束する ——「甘い見積もりなら cap まで走る」
+# を許すと、事前登録した n は記録であって統制ではなくなる。
+for i in $(seq 3 $((2 + n))); do
   if (( i % 2 )); then unset SESSION_BUDGET_BYTES
   else export SESSION_BUDGET_BYTES=8192; fi
   SUITE=X SLOTS=intake-budget-two-bounds/auto \
     bash evals/compare/drive.sh --pairs "$i" \
-      --cases intake-budget-two-bounds --cap 1.50 --reserve <上で決めた値> \
+      --cases intake-budget-two-bounds --cap 1.50 --reserve "$R" \
       --max-barren 3 >> ~/measurements/intake-retune-2026-09-20/drive-rest.log 2>&1
 done
 python3 evals/compare/spend.py evals/compare/tmp/runs
@@ -752,8 +808,7 @@ M = os.path.expanduser('~/measurements/intake-retune-2026-09-20/runs')
 NEEDLE = 'bytes of file bodies into the parent context'
 for t in sorted(glob.glob(M + '/*/transcripts/intake-budget-two-bounds.auto.jsonl')):
     run = t.split('/')[-3]
-    full = targeted = denies = 0
-    reads = {}
+    full = targeted = bash_reads = denies = 0
     for line in open(t, encoding='utf-8', errors='replace'):
         try: row = json.loads(line)
         except ValueError: continue
@@ -768,19 +823,32 @@ for t in sorted(glob.glob(M + '/*/transcripts/intake-budget-two-bounds.auto.json
                     targeted += 1
                 else:
                     full += 1
-                reads[b.get('id')] = True
-            elif b.get('type') == 'tool_result' and b.get('tool_use_id') in reads:
+            elif b.get('type') == 'tool_use' and b.get('name') == 'Bash':
+                # Lock B denies Bash readers too, through `bash_deny_reason`
+                # (intake_ledger.py:267). Counting only Read tool_use ids
+                # would file a Bash deny as "never fired".
+                cmd = ((b.get('input') or {}).get('command') or '')
+                if any(w in cmd for w in ('cat ', 'head ', 'tail ', 'sed ', 'grep ')):
+                    bash_reads += 1
+            elif b.get('type') == 'tool_result' and b.get('is_error'):
                 c = b.get('content')
                 txt = c if isinstance(c, str) else ''.join(
                     x.get('text', '') for x in c if isinstance(x, dict))
-                if b.get('is_error') and NEEDLE in txt:
+                if NEEDLE in txt:
                     denies += 1
-    print(f'{run:<16} full={full} targeted={targeted} denies={denies}')
+    print(f'{run:<16} full={full} targeted={targeted} '
+          f'bash_reads={bash_reads} denies={denies}')
 PY
 ```
 
 **`full` は成功と拒否の両方を数えている**（`tool_use` の側で数えるため）。
 `parent_turn_reads.read_rows` は `is_error` を落とすので、ここでは使わない。
+
+**`denies` は Read に限らず全ての `is_error` な `tool_result` を走査する。**
+Lock B は Bash の reader（`cat` 等）も `bash_deny_reason` で拒む
+（`intake_ledger.py:267`）ので、Read の `tool_use_id` に紐づくものだけを
+数えると **Bash の deny が「発火しなかった」に化ける**（spec §6 の数え方）。
+`is_error` と DENY 文言の複合条件なので、他の失敗を拾うことはない。
 
 - [ ] **Step 2: ノートを書く**
 
@@ -814,7 +882,14 @@ MSG
 
 ```bash
 cd /home/dev/projects/skills/token-shunt
+# run ディレクトリなどの untracked ファイルがあると remove は拒否される。
+# `--force` を使わず、先に消す対象を目で見てから消す。
+ls ~/wt/ts-retune/evals/compare/tmp/runs 2>/dev/null | wc -l
+rm -rf ~/wt/ts-retune/evals/compare/tmp
+git -C ~/wt/ts-retune status --porcelain -uall | head
 git worktree remove ~/wt/ts-retune
 git worktree prune
 ```
-**退避（Task 6 Step 4）が済んでいることを確認してから消す。**
+**退避（Task 6 Step 4）が済み、`sha256sums.txt` の行数が期待どおりであることを
+確認してから消す。** `git status` に見覚えのないファイルが出たら、
+**消さずに報告する** —— worktree にしか無いものかもしれない。
