@@ -56,7 +56,7 @@ TOO_FEW = 3
 USAGE_TEXT = ('usage: pairs.py [--root-base DIR] [-o FILE] '
               '[--min-rows N] <runs-dir> [...]')
 MODES = ('direct', 'auto')
-COLUMNS = ['run', 'case', 'session_budget_bytes',
+COLUMNS = ['run', 'case', 'session_budget_bytes', 'worker_msg_cap',
            'direct_read_bytes', 'auto_read_bytes',
            'direct_cost_usd', 'auto_cost_usd',
            'direct_accuracy', 'auto_accuracy',
@@ -146,6 +146,14 @@ def pair_rows(runs_root, root_base=None, warn=None):
             if warn:
                 warn('%s: unreadable summary.json (%s)' % (name, exc))
             continue
+        cap = summary.get('worker_msg_cap')
+        if cap is None:
+            try:
+                with open(os.path.join(run, 'manifest.json'),
+                          encoding='utf-8') as source:
+                    cap = json.load(source).get('worker_msg_cap')
+            except (OSError, ValueError):
+                cap = None
         # Where the corpus was when the run happened, which is what the
         # transcripts name.
         root = os.path.join(root_base or runs_root, name, 'work', 'fixtures')
@@ -160,6 +168,13 @@ def pair_rows(runs_root, root_base=None, warn=None):
             arm = summary.get('session_budget_bytes')
             if arm is not None:
                 row['session_budget_bytes'] = str(arm)
+            # The worker-cap arm, with the manifest as the fallback: the
+            # 2026-09-20 block ran from a checkout whose judge did not copy
+            # this key into the summary, and the manifest goes when the run
+            # directory goes. The summary wins where it has the key, since
+            # that is the value the judge actually scored against.
+            if cap is not None:
+                row['worker_msg_cap'] = str(cap)
             ran = 0
             for mode in MODES:
                 if mode not in modes:

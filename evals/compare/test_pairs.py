@@ -120,7 +120,7 @@ class OutputTests(PairsFixture):
         self.transcript(d, "c1", "auto")
         got = self.pairs(str(self.runs))
         self.assertEqual(got.stdout.splitlines()[0],
-                         "run,case,session_budget_bytes,direct_read_bytes,auto_read_bytes,"
+                         "run,case,session_budget_bytes,worker_msg_cap,direct_read_bytes,auto_read_bytes,"
                          "direct_cost_usd,auto_cost_usd,"
                          "direct_accuracy,auto_accuracy,"
                          "direct_pass,auto_pass,auto_reasons")
@@ -291,7 +291,7 @@ class SingleArmTests(PairsFixture):
         # diff of two CSVs stays readable.
         self.auto_only()
         self.assertEqual(self.pairs(str(self.runs)).stdout.splitlines()[0],
-                         "run,case,session_budget_bytes,direct_read_bytes,auto_read_bytes,"
+                         "run,case,session_budget_bytes,worker_msg_cap,direct_read_bytes,auto_read_bytes,"
                          "direct_cost_usd,auto_cost_usd,"
                          "direct_accuracy,auto_accuracy,"
                          "direct_pass,auto_pass,auto_reasons")
@@ -473,6 +473,42 @@ class MinimumRowsTests(PairsFixture):
         self.assertEqual(short.returncode, self.TOO_FEW)
         self.assertEqual(bad.returncode, 2)
         self.assertIn("positive", bad.stderr)
+
+
+class WorkerCapColumnTests(unittest.TestCase):
+    """The same rule as Lock B's arm, one measurement later.
+
+    The block running on 2026-09-20 wrote its summaries from a checkout
+    whose judge did not carry the key forward, so for those runs the
+    manifest beside the summary is the only record of the arm -- and it
+    goes when the run directory goes.
+    """
+
+    def test_the_column_carries_the_arm(self):
+        self.assertIn('worker_msg_cap', pairs.COLUMNS)
+
+    def test_the_manifest_supplies_the_arm_when_the_summary_lacks_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, summary, manifest in (
+                    ('run.sum', {'worker_msg_cap': 4000}, {'worker_msg_cap': 0}),
+                    ('run.man', {}, {'worker_msg_cap': 4000}),
+                    ('run.off', {}, {'worker_msg_cap': 0}),
+                    ('run.none', {}, None)):
+                run = Path(tmp) / name
+                (run / 'transcripts').mkdir(parents=True)
+                (run / 'transcripts' / 'c.auto.jsonl').write_text('')
+                body = dict(summary,
+                            cases={'c': {'modes': {'auto': {'checks': {},
+                                                            'reasons': []}}}})
+                (run / 'summary.json').write_text(json.dumps(body))
+                if manifest is not None:
+                    (run / 'manifest.json').write_text(json.dumps(manifest))
+            got = {r['run']: r['worker_msg_cap'] for r in pairs.pair_rows(tmp)}
+        # The summary wins when it has the key: it is what the judge saw.
+        self.assertEqual('4000', got['run.sum'])
+        self.assertEqual('4000', got['run.man'])
+        self.assertEqual('0', got['run.off'])
+        self.assertEqual('', got['run.none'])
 
 
 class SessionBudgetColumnTests(unittest.TestCase):

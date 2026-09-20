@@ -2542,6 +2542,9 @@ def aggregate(verdict_dir, spec_dir, fix_dir, out_path, manifest_path=None):
            # treated run that never fired the lock looks exactly like a
            # baseline one. A manifest written before Lock B existed ran with
            # it off.
+           "worker_msg_cap": (manifest.get("worker_msg_cap")
+                              if numeric(manifest.get("worker_msg_cap"))
+                              else None),
            "session_budget_bytes": (manifest.get("session_budget_bytes")
                                     if numeric(manifest.get("session_budget_bytes"))
                                     else 0),
