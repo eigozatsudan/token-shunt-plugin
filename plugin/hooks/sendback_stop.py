@@ -242,6 +242,23 @@ def infrastructure_error(said):
     return len(body) <= _INFRA_MAX and bool(_INFRA.match(body))
 
 
+# The worker contract's own limit (plugin/agents/bulk-reader.md:54,61,84).
+# Nothing counted it: 33 of 78 archived runs returned past it and not one
+# was sent back (reviews/cap-overflow-cause-2026-09-20.md).
+#
+# 0 is the shipped default and means the check is recorded but never
+# blocks. Blocking here would change what the parent receives on roughly
+# two returns in five, and that effect has not been measured; the same
+# reason BUDGET_BYTES ships at 0. Promotion is a separate decision.
+CAP_ENV = 'TOKEN_SHUNT_WORKER_MSG_CAP'
+WORKER_MSG_CAP = 4000
+
+
+def worker_msg_cap():
+    raw = os.environ.get(CAP_ENV, '').strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else 0
+
+
 def decide_worker(event):
     """The reader worker's own report, judged before it reaches the parent.
 
@@ -278,9 +295,19 @@ def decide_worker(event):
     lengths = rc.check_declared_lengths(said)
     fences = rc.check_code_fence(said)
     demoted = rc.unconfirmed_lines(said)
+    # Recorded against the contract's limit whatever the switch says, so
+    # the corpus shows the violation rate with the block turned off.
+    over_cap = len(said) > WORKER_MSG_CAP
+    # The switch carries the enforced cap, so a measurement can set it
+    # looser or tighter than the contract's; `msg_cap` is recorded against
+    # the contract either way.
+    limit = worker_msg_cap()
+    past_limit = limit if limit and len(said) > limit else 0
     rec['checks'] = {'child_items': check['status'],
                      'declared_lengths': lengths['status'],
-                     'code_fence': fences['status']}
+                     'code_fence': fences['status'],
+                     'msg_cap': rc.VIOLATION if over_cap else rc.OK}
+    rec['chars'] = len(said)
     rec['items'] = len(check['items'])
     rec['unconfirmed'] = len(demoted)
     claims = [l for l in check['items'] if not rc.vacuous_item(l)]
@@ -299,7 +326,7 @@ def decide_worker(event):
         # worker has the facts and wrote them outside the contract, which
         # is exactly what a send-back repairs (observed live 2026-09-15:
         # three elided-path items plus one honest `unconfirmed:` line).
-        return no_body_or(rec, fences,
+        return no_body_or(rec, fences, past_limit,
                           'worker reported only unconfirmed items')
     if check['status'] != rc.VIOLATION:
         if lengths['status'] == rc.VIOLATION:
@@ -309,7 +336,7 @@ def decide_worker(event):
             rec.update(outcome=BLOCKED, reason=lengths['reason'])
             return rec, {'decision': 'block',
                          'reason': length_block_reason(lengths)}
-        return no_body_or(rec, fences,
+        return no_body_or(rec, fences, past_limit,
                           'worker items %s' % check['status'])
     rec.update(outcome=BLOCKED, reason=check['reason'],
                unusable=len(check['unusable']))
@@ -324,19 +351,48 @@ def fence_block_reason(fences):
     return '\n'.join([head] + list(fences))
 
 
-def no_body_or(rec, fences, reason):
+def no_body_or(rec, fences, past_limit, reason):
     """Block a report that carried source text, or record the given no-block.
 
     The fence is judged last, so a report that is also missing paths or
     contradicting its own declared length is sent back for that instead:
     one send-back asks for one repair, and those two make the facts
     unusable while a fence only adds what should not be there.
+
+    The cap ranks below even the fence, and for the same reason read the
+    other way: every other violation corrupts what the report says, while
+    the cap only asks for less of it. Repairing the cap means dropping
+    facts, which is the one repair that must not be demanded while the
+    report still has something else wrong with it.
     """
     if fences['status'] != rc.VIOLATION:
+        if past_limit:
+            rec.update(outcome=BLOCKED, reason='worker report past the cap')
+            return rec, {'decision': 'block',
+                         'reason': cap_block_reason(rec['chars'], past_limit)}
         rec.update(outcome=NO_BLOCK, reason=reason)
         return rec, {}
     rec.update(outcome=BLOCKED, reason=fences['reason'])
     return rec, {'decision': 'block', 'reason': fence_block_reason(fences['fences'])}
+
+
+def cap_block_reason(chars, limit):
+    """Name the repair, not just the violation.
+
+    Told only that it ran long, a worker can shorten its paths instead of
+    its report. The second stop is suppressed (`stop_hook_active`), so that
+    repair would reach the parent unchecked as relative-path items -- the
+    failure send-back exists to repair (sendback_retention.py:125). So the
+    text says which way to get shorter, in the words the contract already
+    uses (bulk-reader.md:61-66).
+    """
+    return ('token-shunt: your report is %d characters, past the %d character '
+            'maximum. Keep every absolute path exactly as you wrote it — do '
+            'not shorten or relativise a path to save room. Drop the '
+            'introduction and the lowest-value items instead, answer '
+            '`status: partial` with `stop_reason: cap_reached`, and name what '
+            'you left out in one `unconfirmed: <absolute path> — <what was '
+            'omitted>` line.' % (chars, limit))
 
 
 def length_block_reason(lengths):

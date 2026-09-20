@@ -573,6 +573,62 @@ class WorkerTests(HookFixture):
         self.assertIn('def joins_for_order_statement', out['reason'])
         self.assertIn('line 3', out['reason'])
 
+    def test_the_shipped_default_leaves_the_cap_unenforced(self):
+        # The effect of blocking on the cap has not been measured, so it
+        # ships off, the way BUDGET_BYTES does. Promotion is a separate
+        # decision with its own evidence.
+        os.environ.pop(sh.CAP_ENV, None)
+        rec, out = sh.decide(self.worker_event(
+            self.line + '\n' + 'confirmed: /srv/pad.rb — ' + 'x' * 4000))
+        self.assertEqual(rec['outcome'], sh.NO_BLOCK)
+        self.assertEqual(rec['checks']['msg_cap'], 'violation')
+        self.assertEqual(out, {})
+
+    def test_an_unusable_cap_setting_leaves_the_cap_unenforced(self):
+        for raw in ('', 'plenty', '-1', 'on'):
+            with self.subTest(raw=raw):
+                os.environ[sh.CAP_ENV] = raw
+                rec, out = sh.decide(self.worker_event(
+                    self.line + '\n' + 'confirmed: /srv/p.rb — ' + 'x' * 4000))
+                self.assertEqual(rec['outcome'], sh.NO_BLOCK)
+
+    def test_a_report_past_the_character_cap_is_sent_back(self):
+        os.environ[sh.CAP_ENV] = '4000'
+        # 33 of 78 runs returned past the cap and none was blocked, because
+        # nothing counted the characters (reviews/cap-overflow-cause-2026-09-20.md).
+        rec, out = sh.decide(self.worker_event(
+            self.line + '\n' + 'confirmed: /srv/pad.rb — ' + 'x' * 4000))
+        self.assertEqual(rec['outcome'], sh.BLOCKED)
+        self.assertEqual(rec['checks']['msg_cap'], 'violation')
+        self.assertIn('4000', out['reason'])
+
+    def test_the_cap_send_back_asks_for_partial_and_keeps_absolute_paths(self):
+        os.environ[sh.CAP_ENV] = '4000'
+        # Told only "too long", a worker can shorten its paths instead of its
+        # report -- and the suppressed second stop would then deliver relative
+        # paths to the parent, which is the failure send-back was built to
+        # repair (sendback_retention.py:125). The reason names the repair the
+        # contract already specifies (bulk-reader.md:61-66).
+        rec, out = sh.decide(self.worker_event(
+            self.line + '\n' + 'confirmed: /srv/pad.rb — ' + 'x' * 4000))
+        self.assertIn('partial', out['reason'])
+        self.assertIn('cap_reached', out['reason'])
+        self.assertIn('absolute path', out['reason'])
+
+    def test_a_report_inside_the_cap_records_the_check_as_ok(self):
+        rec, out = sh.decide(self.worker_event(self.line))
+        self.assertEqual(rec['checks']['msg_cap'], 'ok')
+        self.assertEqual(rec['outcome'], sh.NO_BLOCK)
+
+    def test_a_missing_path_outranks_the_cap(self):
+        os.environ[sh.CAP_ENV] = '4000'
+        # A report that is both unusable and too long is sent back for the
+        # one that makes its facts unusable: one send-back, one repair.
+        rec, out = sh.decide(self.worker_event(
+            'confirmed: user.rb — class User ' + 'x' * 4000))
+        self.assertEqual(rec['outcome'], sh.BLOCKED)
+        self.assertIn('absolute path', out['reason'])
+
     def test_a_report_without_a_fence_records_the_check_as_ok(self):
         rec, out = sh.decide(self.worker_event(self.line))
         self.assertEqual(rec['outcome'], sh.NO_BLOCK)

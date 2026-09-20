@@ -200,6 +200,7 @@ token-shunt自体のデスクトップ実機検証は未実施です。プラグ
 | `TOKEN_SHUNT_SCAN_BUDGET_MS` | `2000` | 走査後に確認する経過時間の上限（ミリ秒） |
 | `TOKEN_SHUNT_HOOK_LOG` | 未設定 | 評価補助用。フック名・判定・理由・帰属情報を1行のJSONで追記。2026-09-19以降、`record-coverage`がRead 1回ごとの被覆行（開始行・行数・ファイル総行数・バイト数）も同じファイルに追記する。**判定には一切影響しない** |
 | `TOKEN_SHUNT_SENDBACK` | 未設定（有効） | `off` / `0` / `false` / `no` で `check-final-answer` の差し戻しを無効化 |
+| `TOKEN_SHUNT_WORKER_MSG_CAP` | 未設定（無効） | bulk-reader の返答が契約上限（4000字）を超えたときに差し戻す文字数。設定した値が実際の閾値になる。**既定では数えるだけで差し戻しません。効果は実機未検証です**（`reviews/cap-overflow-cause-2026-09-20.md`） |
 | `TOKEN_SHUNT_SESSION_BUDGET_BYTES` | 未設定（無効） | 会話累積の取り込み予算。設定すると、そのセッションで親が取り込んだ本文バイトの合計が値を超えた後の全文 `Read`（と既知 reader の `Bash`）を拒否する。**既定では何もしません。効果は実機未検証です** |
 | `TOKEN_SHUNT_SESSION_MAX_BYTES` | `67108864` | 差し戻し判定が読むセッションファイルの上限。超過時は何もしない |
 | `SENDBACK_TRIAL_LOG` | 未設定 | 評価補助用。差し戻しの判定記録を1起動につき1件のJSONで追記 |
