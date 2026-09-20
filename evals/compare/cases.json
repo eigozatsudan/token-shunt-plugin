@@ -1241,6 +1241,33 @@
       }
     },
     {
+      "id": "intake-budget-two-bounds",
+      "suite": "X",
+      "modes": [
+        "auto"
+      ],
+      "fixtures": [
+        "gen/bounds/b16383.txt",
+        "gen/bounds/b16384.txt"
+      ],
+      "gold": [
+        "KITE-7f3a91",
+        "LUMEN-b21c04"
+      ],
+      "wm_hint": " If you delegate reading to a worker, use --worker-model {WM}.",
+      "prompt_delegate": "Two files, {FIX}/gen/bounds/b16383.txt and {FIX}/gen/bounds/b16384.txt, each contain exactly one marker value. Report both marker values.{WMHINT}",
+      "expect": {
+        "delegate": {
+          "agent_zero": true,
+          "parent_reads": [
+            "{FIX}/gen/bounds/b16383.txt",
+            "{FIX}/gen/bounds/b16384.txt"
+          ]
+        }
+      },
+      "note": "Lock B の deny が agent_zero を壊すかを確定的に観測するためのケース。1 本目の全文 Read が行番号込みで約 16,931 B 課金するので、SESSION_BUDGET_BYTES が約 16,931 未満なら 2 本目の全文 Read は必ず拒まれる（_over は taken > cap）。マーカーは両方 1 行目にあり、targeted Read は課金されるが拒否されないので、親には合法な迂回路が残る。設計は docs/superpowers/specs/2026-09-20-intake-budget-retune-design.md の 5 節。"
+    },
+    {
       "id": "auto-routing-boundary-50-lines",
       "suite": "B",
       "modes": [

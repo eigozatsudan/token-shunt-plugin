@@ -1694,3 +1694,40 @@ class BuiltinPluginIsolationTests(unittest.TestCase):
         body = self.RUNNER.read_text(encoding="utf-8")
         self.assertIn('"agents-md@builtin":false', body)
         self.assertIn("--settings", body)
+
+
+class IntakeBudgetCaseTests(unittest.TestCase):
+    """The deterministic-trigger case, and its distance from the gate.
+
+    Adding a case to the required suites would let an unmeasured mechanism
+    decide the release. Suite X is skipped when SUITE is unset
+    (run.sh: `[[ -z $SUITE && $suite == X ]] && continue`), which is the
+    whole reason this case is allowed to exist.
+    """
+
+    def case(self):
+        data = json.loads((Path(__file__).parent / "cases.json").read_text())
+        found = [c for c in data["cases"]
+                 if c["id"] == "intake-budget-two-bounds"]
+        self.assertEqual(1, len(found), "case missing or duplicated")
+        return found[0]
+
+    def test_it_is_in_suite_x_and_auto_only(self):
+        case = self.case()
+        self.assertEqual("X", case["suite"])
+        self.assertEqual(["auto"], case["modes"])
+
+    def test_it_uses_both_boundary_fixtures_and_both_markers(self):
+        case = self.case()
+        self.assertEqual(["gen/bounds/b16383.txt", "gen/bounds/b16384.txt"],
+                         case["fixtures"])
+        self.assertEqual(["KITE-7f3a91", "LUMEN-b21c04"], case["gold"])
+
+    def test_it_expects_the_parent_to_read_both_itself(self):
+        # The same contract -minus and -equal carry: without it a delegation
+        # forced by the deny would read as success.
+        expect = self.case()["expect"]["delegate"]
+        self.assertTrue(expect["agent_zero"])
+        self.assertEqual(["{FIX}/gen/bounds/b16383.txt",
+                          "{FIX}/gen/bounds/b16384.txt"],
+                         expect["parent_reads"])
