@@ -33,7 +33,16 @@ import delegated_paths
 
 # What section 5 will measure, and what the env var is set to in order to
 # turn the lock on. It is not the shipped default.
-MEASURED_BUDGET_BYTES = 16384
+#
+# 8,192 rather than 16,384 (2026-09-20, $0). Replaying the 239 archived auto
+# conversations, 16,384 fires on one conversation and it is NOT the one where
+# the parent actually took the corpus in; 8,192 fires on two and one of them
+# is that conversation -- run.B8fdHRZY, 25,901 bytes of body, no deny at all
+# (reviews/subthreshold-unprotected-2026-09-20.md,
+# docs/superpowers/specs/2026-09-20-intake-budget-retune-design.md section 1).
+# This changes nothing at run time: the value lives in the replay tool and the
+# tests, never in `budget()`.
+MEASURED_BUDGET_BYTES = 8192
 
 # Shipped off (spec 3.1, revised 2026-09-19). Registered and on by default,
 # an unmeasured mechanism would be able to fail the required suite from

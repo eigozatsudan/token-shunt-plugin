@@ -146,15 +146,18 @@ class DenyTests(LedgerFixture):
         self.assertIsNotNone(self.deny(self.read_event()))
 
     def test_the_budget_itself_is_not_over_it(self):
-        self.fill(16384)
+        # `_over` compares with a strict `>`, so the budget exactly is not
+        # over it. Derived from the constant: this is a property of the
+        # comparison, not of any particular budget.
+        self.fill(il.MEASURED_BUDGET_BYTES)
         self.assertIsNone(self.deny(self.read_event()))
 
     def test_the_read_that_crosses_the_line_is_not_the_one_denied(self):
         # PreToolUse cannot know what this read will return without
         # estimating, so the crossing read passes and the next one is denied.
-        self.fill(16000)
+        self.fill(il.MEASURED_BUDGET_BYTES - 1)
         self.assertIsNone(self.deny(self.read_event()))
-        self.charge(self.done('x' * 9000))
+        self.charge(self.done('xx'))
         self.assertIsNotNone(self.deny(self.read_event()))
 
     def test_a_targeted_read_is_never_denied(self):
@@ -243,7 +246,7 @@ class DenyWordingTests(LedgerFixture):
     def test_it_names_what_was_taken_and_what_the_budget_is(self):
         reason = self.reason()
         self.assertIn('23,392', reason)
-        self.assertIn('16,384', reason)
+        self.assertIn(format(il.MEASURED_BUDGET_BYTES, ',d'), reason)
 
     def test_it_says_the_budget_does_not_reset(self):
         # Without this the parent infers that delegating frees room, which
