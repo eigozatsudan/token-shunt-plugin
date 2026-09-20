@@ -30,7 +30,12 @@ IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
                   '.tif', '.tiff', '.avif', '.heic', '.heif', '.pdf', '.ipynb')
 ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ',
                             'abcdefghijklmnopqrstuvwxyz')
-INTEGER = re.compile(r'^-?[0-9]+$')
+# `\Z`, not `$`: `$` also matches just before a final newline, so
+# `1000000\n` would be taken as an integer. The bash version read these
+# through command substitution, which stripped the newline first, so the
+# value was never an integer and the default stood -- and for a threshold
+# the default is the stricter of the two.
+INTEGER = re.compile(r'\A-?[0-9]+\Z')
 
 
 # --- common 3: env thresholds ---
@@ -378,7 +383,11 @@ def main():
             os.chdir(cwd)
         except Exception:
             deny('token-shunt: Hook cwd is unavailable.')
-        PWD = cwd
+        # `os.chdir` leaves the string as given; bash reached the same
+        # directory with `cd`, which set `$PWD` to the logically
+        # normalised path. The contract names this directory, so the
+        # normalisation is what the worker is told to read.
+        PWD = os.path.normpath(cwd)
 
     # --- §9 ---
     file_path = tool_input_field('file_path')

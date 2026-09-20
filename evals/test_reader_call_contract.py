@@ -417,6 +417,28 @@ class ScanBudgetContractTests(unittest.TestCase):
         out = json.loads(result.stdout)['hookSpecificOutput']
         return out['permissionDecision'], out['permissionDecisionReason']
 
+    def test_a_relative_path_is_rendered_from_a_normalised_cwd(self):
+        """bash reached the cwd with `cd`, which set `$PWD` to the logically
+        normalised path, and the contract named `<PWD>/<file>`. Python keeps
+        the `cwd` string it was handed, so `.../sub/../sub` would survive
+        into the rendered contract as a path the worker is told to read.
+        """
+        big = self.root / 'sub' / 'big.txt'
+        big.parent.mkdir(exist_ok=True)
+        big.write_bytes(b'x\n' * 200000)
+        detour = '%s/sub/../sub' % self.root
+        result = subprocess.run(
+            [str(HOOKS / 'check-file-size')],
+            input=json.dumps({'cwd': detour,
+                              'tool_input': {'file_path': 'big.txt'}}),
+            cwd=self.root, env=self.env, text=True, capture_output=True,
+            timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reason = json.loads(result.stdout)['hookSpecificOutput'][
+            'permissionDecisionReason']
+        self.assertIn(str(big), reason)
+        self.assertNotIn('..', reason)
+
     def test_byte_budget_templates_with_the_real_size(self):
         for hook, tool_input in (('check-file-size', {'file_path': 'tiny.txt'}),
                                  ('check-bash-read', {'command': 'cat tiny.txt'})):

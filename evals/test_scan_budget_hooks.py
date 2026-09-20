@@ -108,6 +108,30 @@ class ScanBudgetHooksTest(unittest.TestCase):
                         result = self.bash(f'{command} -n {count} ranges.txt')
                         self.assertEqual(result is not None, expected)
 
+    def test_a_threshold_with_a_trailing_newline_is_not_taken(self):
+        """A `TOKEN_SHUNT_*` value is an integer or it is the default.
+
+        The bash version read these through command substitution, which
+        stripped every trailing newline before `[[ $v =~ ^-?[0-9]+$ ]]` saw
+        it, so `1000000\n` was never an integer and the default stood. In
+        Python the same pattern matches, because `$` also matches just
+        before a final newline -- and the threshold it raises is the one
+        that decides the deny. This asserts the gate, not the parser: the
+        same file must still be refused.
+
+        `limit` and `offset` read through the same pattern, where it errs
+        the other way -- `2\\n\\n` matches neither form, so both versions
+        deny. Only the thresholds loosen the gate, so only they are pinned.
+        """
+        self.env['TOKEN_SHUNT_SCAN_BUDGET_BYTES'] = '8388608'
+        self.env['TOKEN_SHUNT_MIN_BYTES'] = '1000000\n'
+        one_long_line = self.root / 'one-line.txt'
+        one_long_line.write_bytes(b'x' * 69999 + b'\n')
+        result = self.read('one-line.txt')
+        self.assertIsNotNone(result, 'the read was allowed through')
+        self.assertEqual(result['permissionDecision'], 'deny')
+        self.assertIn('/65536', result['permissionDecisionReason'])
+
     def test_failed_input_reader_cannot_pass(self):
         bindir = self.root / 'bin'
         bindir.mkdir()
