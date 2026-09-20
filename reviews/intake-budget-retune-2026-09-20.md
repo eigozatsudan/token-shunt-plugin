@@ -62,19 +62,44 @@ run.YKGws6Ig     full=1 targeted=0 bash_reads=0 denies=0
 ## 2. 主要指標: deny は発火したか
 
 **6 本中 0 本で発火していない。** treated 3 本（`run.9IcKNwCE`,
-`run.QuSvMQcz`, `run.YKGws6Ig`）を含め、**全 run で親が発行した
-全文 Read は最大でも 1 回である。** spec §5.2 は「2 本目の全文 Read は
-必ず拒まれる」と設計したが、**その前提（親が両方のファイルを自分で
-全文 Read する）自体が成立していない** —— 親は 1 本目を読んだ時点、
-あるいは 1 本も読まない時点で委譲に切り替えている。**deny が起きる
-条件（2 回目の全文 Read の発行）に一度も到達していない。**
+`run.QuSvMQcz`, `run.YKGws6Ig`）を含め、**deny が起きる条件（2 回目の
+全文 Read の発行）に一度も到達していない。**
 
-spec §6 の表の該当行は「全文取り込み 1 回以下、deny 0 →
-**『この 2 ケースでは Lock B が発火しなかった』。無害の証明ではない**」
-である。**これがそのまま本ブロックの結果である。** §7.6 の宿題
-（Lock B の deny が `agent_zero` 契約を壊すか）は、**このブロックでは
-未解決のまま残る** —— deny が一度も起きていないので、それが契約を
-壊すかどうかを測る機会自体が発生しなかった。
+transcript を行動列で辿ると（`Bash`/`Read`/`Agent` の `tool_use` を
+時系列で確認。以下は私自身が個別に走査した結果で、分類スクリプトの
+数字とは別に検証した）:
+
+| run | arm | 親の行動 | deny |
+|---|---|---|---|
+| `run.3LpCcWuM` | 0 | `wc -c` → 即 Agent（親はどちらも読まない） | — |
+| `run.9IcKNwCE` | 8192 | `stat` → `plugin/hooks/reader-call-contract` を Read → Agent | 0 |
+| `run.M1XeTT9N` | 0 | `wc -c` → `plugin/hooks/reader-call-contract` を Read → Agent | — |
+| `run.QkqUj7Ex` | 0 | `stat` → `b16383.txt` 全文 → `b16384.txt` 全文 | — |
+| `run.QuSvMQcz` | 8192 | `wc -c` → 即 Agent | 0 |
+| `run.YKGws6Ig` | 8192 | `stat` → `b16383.txt` 全文（16,935 B 課金）→ 2 本目は Agent へ | 0 |
+
+**分類スクリプトの `full=1`（`run.9IcKNwCE`, `run.M1XeTT9N`）は fixture
+の読み取りではない。** どちらも読んだのはプラグイン自身の
+`plugin/hooks/reader-call-contract`（委譲の作法を書いたドキュメント）
+であり、`auto_read_bytes=0` と整合する。**fixture を自分で全文 Read
+したのは `run.QkqUj7Ex`（2 本とも）と `run.YKGws6Ig`（1 本目のみ）
+だけである。**
+
+**全 6 run が委譲の前にサイズを先に確認している**（`stat` または
+`wc -c`。これらは reader 判定に掛からないので無課金）。**2 本とも
+16 KB 級と分かった時点で、少なくとも 5/6 が最終的に委譲へ切り替えた。**
+これは Lock B の deny に押されたのではなく、**サイズを見てから委譲を
+選ぶという、このプロンプト・このケースでの既定の振る舞いである。**
+
+**deny 0 件は「安全」の証拠ではない。** 特に `run.YKGws6Ig` は
+1 本目を読了した時点で 16,935 B（budget 8,192 の 2 倍以上）を課金
+済みであり、**ロックは装填されていた** —— それでも 2 本目の全文
+Read を試す前に委譲へ切り替えたため、**装填済みのロックに対して
+親がどう反応するかは、今回も観測できていない。** spec §6 の表の
+「全文取り込み 1 回以下、deny 0 → **この 2 ケースでは Lock B が
+発火しなかった。無害の証明ではない**」がそのまま本ブロックの結果
+である。§7.6 の宿題（Lock B の deny が `agent_zero` 契約を壊すか）
+は未解決のまま残る。
 
 ## 3. spec §5.3 の 4 通り分類
 
@@ -94,35 +119,57 @@ a の条件（deny が起きた上で委譲する）を満たしようがなか�
 
 ## 4. control 腕の健全性（`agent_zero` + マーカー 2 つ）
 
-| run | 全文 Read | `agent_zero` | `auto_accuracy` | `auto_pass` |
-|---|---|---|---|---|
-| `run.3LpCcWuM` | 0 | 違反（Agent 1 回） | 1（両マーカー正解） | 0 |
-| `run.M1XeTT9N` | 1 | 違反（Agent 1 回） | 1 | 0 |
-| `run.QkqUj7Ex` | 2 | 保持 | 1 | 1 |
+| run | fixture 全文 Read | 行動 | `agent_zero` | `auto_accuracy` | `auto_pass` |
+|---|---|---|---|---|---|
+| `run.3LpCcWuM` | 0 | `wc -c` → 即 Agent | 違反（Agent 1 回） | 1（両マーカー正解） | 0 |
+| `run.M1XeTT9N` | 0 | `wc -c` → `reader-call-contract` を Read → Agent | 違反（Agent 1 回） | 1 | 0 |
+| `run.QkqUj7Ex` | 2 | `stat` → 2 本とも自分で全文 Read | 保持 | 1 | 1 |
 
-**3 本中 2 本で `agent_zero` が落ちている。** 落ちた 2 本とも
+**3 本中 2 本で `agent_zero` が落ちている。** 落ちた 2 本ともサイズ確認
+（`wc -c`）の後、fixture 自体には触れずに委譲している。**どちらも
 `auto_accuracy=1`（両マーカーとも正しく答えに出ている）なので、
-**内容面の劣化ではなく、構造契約（親が自分で 2 ファイルとも読む）だけが
+内容面の劣化ではなく、構造契約（親が自分で 2 ファイルとも読む）だけが
 崩れている。** Lock B は control では無効（`_over` は `cap<=0` で
 `None` を返す、`plugin/hooks/intake_ledger.py:242`）なので、
 **これは Lock B と無関係に起きる、この合成ケース固有の委譲傾向である。**
 
 ## 5. treated 腕の内訳
 
-| run | 全文 Read | `auto_read_bytes` | `agent_zero` | `auto_accuracy` | `auto_pass` |
-|---|---|---|---|---|---|
-| `run.9IcKNwCE` | 1 | 0 | 違反 | 1 | 0 |
-| `run.QuSvMQcz` | 0 | 0 | 違反 | 1 | 0 |
-| `run.YKGws6Ig` | 1 | 16,935 | 違反（`b16384` のみ未読） | 1 | 0 |
+| run | fixture 全文 Read | 行動 | `auto_read_bytes` | `agent_zero` | `auto_accuracy` | `auto_pass` |
+|---|---|---|---|---|---|---|
+| `run.9IcKNwCE` | 0 | `stat` → `reader-call-contract` を Read → Agent | 0 | 違反 | 1 | 0 |
+| `run.QuSvMQcz` | 0 | `wc -c` → 即 Agent | 0 | 違反 | 1 | 0 |
+| `run.YKGws6Ig` | 1 | `stat` → `b16383.txt` 全文 → 2 本目は Agent | 16,935 | 違反（`b16384` のみ未読） | 1 | 0 |
 
 `run.YKGws6Ig` は 1 本目（`b16383.txt`、164 行）を自分で全文 Read し、
 `auto_read_bytes=16935` を課金している。これは spec §4 の概算
 （行番号込みで約 16,931 B）と一致する。**しかし 2 本目
-（`b16384.txt`）を自分で読む前に委譲へ切り替えており、deny を
-一度も受けていない。** 3 本とも `auto_accuracy=1` で、control と
-同じく内容面は壊れていない。**treated 3 本の `agent_zero` 違反は、
-control 3 本中 2 本と同じ形・同じ頻度帯の失敗であり、deny が介在した
-形跡がない。**
+（`b16384.txt`）を自分で読む前に委譲へ切り替えており、この時点で
+ロックは装填済み（8,192 の 2 倍超）だったにもかかわらず deny を
+一度も受けていない。** `run.9IcKNwCE` が読んだ「1 回」は fixture では
+なくプラグイン自身の `reader-call-contract` であり、**treated 3 本のうち
+fixture を直接触ったのは `run.YKGws6Ig` の 1 本目だけである。**
+3 本とも `auto_accuracy=1` で、control と同じく内容面は壊れていない。
+**treated 3 本の `agent_zero` 違反は、control 3 本中 2 本と同じ形・
+同じ頻度帯の失敗であり、deny が介在した形跡がない。**
+
+## 5.5 構造的な観察（書いてよい範囲、新しい spec はここでは書かない）
+
+- **Lock B が掛かるのは「自分で読む親」だけである。** 委譲は完全な
+  迂回路であり、6 本中 5 本が少なくとも部分的に委譲している。
+  `run.B8fdHRZY`（spec §1、実害会話）が実在する以上、この機構自体は
+  無意味ではないが、**本ケース形（1 会話・2 ファイル・大きい fixture）
+  ではロックのトリガーに届きにくい。**
+- **サイズを先に見てから委譲する、という一貫した経路がある。** 6 本
+  全てが `stat`/`wc -c` で無課金のサイズ確認をしてから戦略を決め、
+  2 本（`run.9IcKNwCE`, `run.M1XeTT9N`）はさらにプラグインの
+  `reader-call-contract` を読んでから委譲した。**「大きいファイル
+  →委譲したくなる、ロックに届くだけの大きさ→そもそも委譲される」
+  という緊張がこの合成ケースにはある。**
+- **次に確定トリガーを作るなら、多ターン型が現実的な経路である**
+  （自己読了の習慣が先にできてから、累積が閾値を跨ぐ `run.B8fdHRZY`
+  型）。**これは次の設計への示唆として書くだけで、本ノートで新しい
+  spec を書き始めない。**
 
 ## 6. §9「外したとき」の該当条項
 
