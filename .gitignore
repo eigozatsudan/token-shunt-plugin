@@ -1,2 +1,5 @@
 __pycache__/
 *.py[cod]
+evals/compare/tmp/
+evals/compare/last-run.json
+token-shunt.zip

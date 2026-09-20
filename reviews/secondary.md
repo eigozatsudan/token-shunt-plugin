@@ -1,13 +1,13 @@
 # Spec + Plan レビュー（通常）
 
-対象: `/home/dev/projects/skills/token-shunt/docs/2026-09-12-design-draft.md` / （Plan なし。設計ドラフト単体）
+対象: `/home/dev/projects/skills/token-shunt/docs/history/2026-09-12-design-draft.md` / （Plan なし。設計ドラフト単体）
 日付: 2026-09-12
 役割: 2次（Claude Code プラグイン / フック / Agent の現行仕様と、Spotify 記事の節約メカニズムとの差分）
 
 読み取り確認: Spec の節 11 個 / Plan の Task 0 件 / 名指しされた既存ファイル 3 件（うち確認済み 3）
 
 開いたパス:
-- `/home/dev/projects/skills/token-shunt/docs/2026-09-12-design-draft.md`
+- `/home/dev/projects/skills/token-shunt/docs/history/2026-09-12-design-draft.md`
 - `/home/dev/projects/skills/sdd-skills/agents/claude/sdd-reviewer.md`
 - `/home/dev/projects/skills/sdd-skills/docs/setup/claude-code.md`
 - `/home/dev/projects/skills/sdd-skills/skills/sdd-design-review/reviewer-prompt.md`（役割プロンプト）

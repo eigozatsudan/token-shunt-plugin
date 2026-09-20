@@ -1,12 +1,12 @@
 # Spec + Plan レビュー（通常）
 
-対象: `/home/dev/projects/skills/token-shunt/docs/2026-09-12-design-draft.md` / Planなし（セクション3未提示）
+対象: `/home/dev/projects/skills/token-shunt/docs/history/2026-09-12-design-draft.md` / Planなし（セクション3未提示）
 日付: 2026-09-12
 
 読み取り確認: Design の節 11 個 / Plan の Task 0 件 / 名指しされた既存ファイル 4 件（うち確認済み 4）
 
 開いたパス:
-- `/home/dev/projects/skills/token-shunt/docs/2026-09-12-design-draft.md`（Design 11節）
+- `/home/dev/projects/skills/token-shunt/docs/history/2026-09-12-design-draft.md`（Design 11節）
 - `/home/dev/projects/skills/docs-lookup/SKILL.md`（スキル形式例）
 - `/home/dev/projects/skills/sdd-skills/agents/claude/sdd-reviewer.md`（エージェント形式例）
 - `/home/dev/projects/skills/sdd-skills/docs/setup/claude-code.md`（許可1ホップ）

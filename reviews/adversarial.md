@@ -1,6 +1,6 @@
 # Spec + Plan 敵対的レビュー
 
-対象: `/home/dev/projects/skills/token-shunt/docs/2026-09-12-design-draft.md` / Plan なし（セクション3未提示）
+対象: `/home/dev/projects/skills/token-shunt/docs/history/2026-09-12-design-draft.md` / Plan なし（セクション3未提示）
 日付: 2026-09-12
 
 読み取り確認: Spec の節 11 個 / Plan の Task 0 件 / 名指しされた既存ファイル 0 件（うち確認済み 0）
