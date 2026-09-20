@@ -630,7 +630,9 @@ jq -c ".planned" "$MANIFEST"
 rm -rf "$RUN_ROOT"
 ' review-test ./run.sh 2>&1 | tail -1
 ```
-期待: `["intake-budget-two-bounds"]`（1 件だけ）。
+期待: `[{"case":"intake-budget-two-bounds","mode":"auto"}]`（1 件だけ）。
+`planned` の要素は id の文字列ではなく `{case, mode}` オブジェクトである
+（`run.sh:97` の `def selected`）。
 **空配列なら選ばれていない。** `SUITE=X` の指定漏れか、ケース id の綴り違いか、
 `external_ready` 相当の前提が立っていない。**ここで止まる。**
 
