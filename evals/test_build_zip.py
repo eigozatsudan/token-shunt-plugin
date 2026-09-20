@@ -15,6 +15,32 @@ HOOKS = ('check-file-size', 'check-bash-read', 'check-jq', 'check-agent-model',
          'check-worker-resume', 'check-worker-launch')
 
 
+def missing_hook_files(zip_path, hooks_dir):
+    """Hook files present in `hooks_dir` but absent from `zip_path`.
+
+    The basis is the real file set, not `hooks.json`: that file names only
+    the entry points, so a missing imported module (`intake_ledger.py`,
+    `delegated_paths.py`, `grep_bounds.py`) leaves the command-based check
+    reporting nothing while the shipped plugin fails on import. `be4c0d3`
+    shipped exactly that way.
+
+    Compares by the path under `hooks/` so a file dropped into a
+    subdirectory is not silently matched by a same-named file elsewhere.
+    """
+    hooks_dir = Path(hooks_dir)
+    required = {
+        str(path.relative_to(hooks_dir))
+        for path in hooks_dir.rglob('*')
+        if path.is_file() and '__pycache__' not in path.parts
+    }
+    with zipfile.ZipFile(zip_path) as archive:
+        shipped = {
+            name[len('hooks/'):] for name in archive.namelist()
+            if name.startswith('hooks/') and not name.endswith('/')
+        }
+    return required - shipped
+
+
 def hooks_json_command_names(hooks_json_path):
     """Every hook basename `hooks.json` registers a `command` for.
 
@@ -116,6 +142,39 @@ class ZipVerificationTests(unittest.TestCase):
                             result = subprocess.run(['/bin/bash', '-c', verifier + '\nverify "$1"', 'test', str(archive)],
                                                     env={**os.environ, 'PATH': str(bindir), 'LC_ALL': 'C'}, capture_output=True, text=True)
                             self.assertEqual(result.returncode == 0, defect in ('none', 'mode_without_type'), result.stderr)
+
+    def test_a_missing_non_command_module_is_caught(self):
+        """`hooks.json` names only the entry points. The modules they import
+        -- `intake_ledger.py`, `delegated_paths.py`, `grep_bounds.py` -- are
+        not `command` values, so a basis built from `hooks.json` reports an
+        empty `missing` set while the shipped plugin is broken on import.
+        The basis has to be the real file set of `plugin/hooks/`.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            defective = Path(tmp) / 'defective.zip'
+            dropped = 'hooks/intake_ledger.py'
+            with zipfile.ZipFile(ROOT / 'token-shunt.zip') as src, \
+                    zipfile.ZipFile(defective, 'w') as dst:
+                for item in src.infolist():
+                    if item.filename == dropped:
+                        continue
+                    dst.writestr(item, src.read(item.filename))
+            missing = missing_hook_files(defective, ROOT / 'plugin/hooks')
+        self.assertEqual(sorted(missing), ['intake_ledger.py'])
+
+    def test_shipped_zip_has_every_hook_file(self):
+        """Catches the shape of be4c0d3: a file present in `plugin/hooks/`
+        but missing from the committed token-shunt.zip, with no build step
+        run in between. `be4c0d3` itself lost `delegated_paths.py`, which no
+        `command` names. This does not rebuild the zip -- it checks the
+        committed one, so it fails the moment someone adds a hook file
+        without re-running scripts/build-zip.sh.
+        """
+        missing = missing_hook_files(ROOT / 'token-shunt.zip',
+                                     ROOT / 'plugin/hooks')
+        self.assertFalse(
+            missing,
+            f'token-shunt.zip is missing hook files: {sorted(missing)}')
 
     def test_shipped_zip_has_every_hooks_json_command(self):
         """Catches the shape of be4c0d3: a hook registered in hooks.json but
