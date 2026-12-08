@@ -71,6 +71,25 @@ class DriveFixture(unittest.TestCase):
 
 
 class TargetTests(DriveFixture):
+    def test_driver_counts_the_directory_used_by_real_runner_setup(self):
+        # Run the standard runner up to planning, with no model calls.
+        runner = self.runner(
+            'source "%s"\n' % DRIVE.with_name('run.sh').resolve()
+            + 'ONLY=auto-small-files; setup_run || exit 1\n'
+            + '''echo '{"total_cost_usd": 0.50}' > "$TRD/case.jsonl"\n'''
+            + '''echo '{"cases":{"auto-small-files":{}}}' > "$RUN_ROOT/summary.json"''')
+        runs = self.root / 'custom runs'
+        relative = os.path.relpath(runs)
+        got = self.drive('--pairs', '1', '--runs', relative, '--max-runs', '1',
+                         '--cases', 'auto-small-files', runner=runner)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(1, len(list(runs.glob('run.*/manifest.json'))))
+        capped = self.drive('--pairs', '2', '--runs', relative, '--cap', '0.50',
+                            '--cases', 'auto-small-files', runner=runner)
+        self.assertEqual(capped.returncode, STOPPED, capped.stderr)
+        self.assertIn('cap', capped.stderr)
+        self.assertEqual(self.calls(), 1)
+
     def test_it_runs_until_the_target_is_reached(self):
         got = self.drive("--pairs", "3", "--runs", str(self.runs),
                          runner=self.completing_runner())

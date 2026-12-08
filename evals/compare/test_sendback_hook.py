@@ -62,6 +62,34 @@ class HookFixture(ts.SessionFixture):
 
 
 class DecisionTests(HookFixture):
+    def test_followup_without_a_reader_does_not_owe_earlier_lines(self):
+        self.session_with(self.line)
+        with open(self.session, 'a', encoding='utf-8') as fh:
+            fh.write(json.dumps(ts.prompt('What is 2 + 2?')) + '\n')
+        for active in (False, True):
+            with self.subTest(stop_hook_active=active):
+                out = self.run_hook(self.event(last_assistant_message='4',
+                                               stop_hook_active=active))
+                self.assertEqual(out, {})
+
+    def test_followup_owes_only_its_own_launch_even_with_a_late_notification(self):
+        self.session_with(self.line)
+        line = 'confirmed: %s — a different fact' % self.src
+        launch = 'second_call'
+        rows = [ts.prompt([ts.text('Second question')]),
+                ts.assistant(ts.tool_use(tid=launch, inp={'subagent_type': sh.WORKER_AGENT})),
+                ts.tool_result(tid=launch),
+                ts.note(agent_id='second', tool_use=launch, result=line),
+                ts.note(result=self.line), dict(ts.prompt('hook feedback'), isMeta=True)]
+        with open(self.session, 'a', encoding='utf-8') as fh:
+            for row in rows:
+                fh.write(json.dumps(row) + '\n')
+        out = self.run_hook(self.event(last_assistant_message='Done.'))
+        self.assertEqual(out['decision'], 'block')
+        self.assertIn(line, out['reason'])
+        self.assertNotIn(self.line, out['reason'])
+        self.assertEqual(self.run_hook(self.event(last_assistant_message=line)), {})
+
     def test_a_dropped_line_is_sent_back_verbatim(self):
         self.session_with('Here is a summary with no citations.')
         rec, out = sh.decide(self.event())

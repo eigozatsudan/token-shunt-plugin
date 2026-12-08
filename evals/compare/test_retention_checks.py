@@ -66,6 +66,11 @@ class ConfirmedLineTests(unittest.TestCase):
     def test_citation_is_the_path_before_the_dash(self):
         self.assertEqual(rc.citation(item(A, 'mentions /etc/passwd')), A)
 
+    def test_retention_checks_the_complete_path_when_it_contains_spaces(self):
+        spaced = '/srv/file with spaces.py'
+        got = rc.check_line_retention([item(spaced, 'found')], 'done', lambda p: p == spaced)
+        self.assertEqual(got['status'], rc.VIOLATION)
+
     def test_a_line_number_suffix_still_cites_the_file(self):
         """`path:12` is how a reader writes a citation, not a filename.
 

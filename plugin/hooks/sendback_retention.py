@@ -84,7 +84,13 @@ def confirmed_lines(text):
 
 def citation(line):
     """The absolute path a `confirmed:` item cites, or None."""
-    head = re.split(r'\s+[—–]\s+| - ', line, maxsplit=1)[0]
+    parts = re.split(r'\s+[—–]\s+| - ', line, maxsplit=1)
+    head = parts[0]
+    if len(parts) == 2:
+        # The contracted form delimits the complete path, including spaces.
+        path = head.partition(':')[2].strip().strip('`"\'')
+        if path.startswith('/'):
+            return _LOCATOR.sub('', path)
     m = _ABS.search(head)
     if not m:
         return None

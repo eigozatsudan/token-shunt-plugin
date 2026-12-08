@@ -74,6 +74,7 @@ done
 [[ -z $reserve || -n $cap ]] || die '--reserve needs --cap' "$USAGE"
 [[ -n $max_runs ]] || max_runs=$((pairs * 2))
 mkdir -p "$runs" || die "cannot create $runs" "$USAGE"
+runs=$(CDPATH= cd -- "$runs" && pwd -P) || die "cannot resolve $runs" "$USAGE"
 
 # The wording under test, fingerprinted before the first run. Recomputing it
 # each iteration is the whole point: an edit between runs would otherwise be
@@ -157,5 +158,5 @@ while :; do
       ${reserve:+--reserve "$reserve"} "$runs"
   fi
   attempts=$((attempts + 1))
-  "${RUNNER[@]}" || true
+  TOKEN_SHUNT_RUNS_DIR="$runs" "${RUNNER[@]}" || true
 done

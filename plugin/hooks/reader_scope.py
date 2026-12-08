@@ -12,6 +12,7 @@ and an empty scope refuses nothing.
 """
 import json
 import os
+import re
 
 
 # Where the optional scope trial log goes. What this module resolved as the
@@ -24,6 +25,25 @@ LOG_ENV = 'SCOPE_TRIAL_LOG'
 MAX_LINES = 64          # The launch prompt is the first user row of the file.
 MAX_BYTES = 1 << 18
 _TRAILING = '.,;:!?)]}>"\'*'
+_SIZE = re.compile(r' \((?:[0-9]+ B|size unknown)\)$')
+
+
+def _unquote(path):
+    if len(path) >= 2 and path[0] in ('"', "'", '`') and path[-1] == path[0]:
+        return path[1:-1]
+    return path
+
+
+def writer_paths(prompt, label):
+    """Absolute paths in the writer's single-path Reference: and Target: fields."""
+    found = set()
+    for line in prompt.splitlines():
+        key, sep, value = line.partition(':')
+        if sep and key.strip().lower() == label:
+            path = _unquote(value.strip())
+            if os.path.isabs(path):
+                found.add(os.path.realpath(path))
+    return found
 
 
 def scope_file(event):
@@ -77,19 +97,33 @@ def launch_prompt(event):
 
 def declared_paths(event):
     """Existing absolute paths named in the launch prompt, resolved."""
-    text = launch_prompt(event)
-    if not text:
+    return paths_in(launch_prompt(event))
+
+
+def paths_in(text):
+    if not isinstance(text, str):
         return set()
     found = set()
-    for token in text.split():
-        start = token.find('/')
-        if start < 0:
+    for line in text.splitlines():
+        # Contract rows carry one path and an optional size on their own line.
+        raw = line.strip()
+        key, sep, value = raw.partition(':')
+        labeled = sep and key.lower() in ('reference', 'target')
+        if labeled:
+            raw = value.strip()
+        size = _SIZE.search(raw)
+        path = _unquote(raw[:size.start()] if size else raw)
+        if os.path.isabs(path) and (size or labeled or os.path.isfile(path)):
+            if os.path.isfile(path):
+                found.add(os.path.realpath(path))
             continue
-        candidate = token[start:].strip(_TRAILING).rstrip('`')
-        # A path that does not exist cannot be what is being read, and keeping
-        # it in the scope would not change any decision.
-        if candidate and os.path.isfile(candidate):
-            found.add(os.path.realpath(candidate))
+        # Older free-form prompts may name several files in prose.
+        for token in line.split():
+            start = token.find('/')
+            if start >= 0:
+                candidate = token[start:].strip(_TRAILING).rstrip('`')
+                if os.path.isfile(candidate):
+                    found.add(os.path.realpath(candidate))
     return found
 
 

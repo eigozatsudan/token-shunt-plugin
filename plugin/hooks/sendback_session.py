@@ -134,7 +134,8 @@ def _clean_result(result):
     return text, partial
 
 
-def launches(session_path, agent_type=None, rows=None, max_bytes=None):
+def launches(session_path, agent_type=None, rows=None, max_bytes=None,
+             require_launch=False):
     """Correlate notification, worker transcript and meta for each launch.
 
     `agent_id` ties all three together: it is the notification's `task-id`,
@@ -150,6 +151,8 @@ def launches(session_path, agent_type=None, rows=None, max_bytes=None):
     base = session_path[:-6] if session_path.endswith('.jsonl') \
         else session_path
     tool_uses = agent_tool_uses(rows)
+    if require_launch and not tool_uses:
+        return []
     by_agent = {}
     for note in notifications(rows):
         # A notification with no task-id names no launch and cannot be
@@ -183,6 +186,9 @@ def launches(session_path, agent_type=None, rows=None, max_bytes=None):
         transcript = transcript if os.path.isfile(transcript) else None
         tool_use_id = meta.get('toolUseId') or (notes[0]['tool_use_id']
                                                 if notes else None)
+        # Metadata lives for the entire session, including earlier requests.
+        if require_launch and tool_use_id not in tool_uses:
+            continue
         launch_input = tool_uses.get(tool_use_id)
         # The meta file sits in a directory the judged agent can write, and
         # deleting it used to leave the launch with no type, filter it out
@@ -305,9 +311,29 @@ def final_answer_from_rows(rows):
     return {'text': '\n'.join(texts), 'status': 'ok', 'detail': ''}
 
 
+def current_request_rows(rows):
+    """Start at the latest parent user prompt, ignoring tool and harness rows."""
+    for i in range(len(rows) - 1, -1, -1):
+        row = rows[i]
+        if row.get('type') != 'user' or row.get('isMeta') or row.get('isSidechain'):
+            continue
+        body = _content(row)
+        if isinstance(body, list):
+            if any(b.get('type') == 'tool_result' for b in body if isinstance(b, dict)):
+                continue
+            if any(isinstance(b, dict) and b.get('type') in ('image', 'document') for b in body):
+                return rows[i:]
+            body = '\n'.join(b['text'] for b in body if isinstance(b, dict)
+                             and b.get('type') == 'text' and isinstance(b.get('text'), str))
+        if isinstance(body, str) and body.strip() and not (
+                TASK_NOTE in body and _tag(body, 'task-id')):
+            return rows[i:]
+    return rows
+
+
 def check_inputs(session_path, agent_type='token-shunt:bulk-reader',
                  rows=None, max_bytes=None):
-    """Worker texts and final answer, or None where they cannot be had.
+    """Worker texts and final answer for the most recent user request.
 
     `child_texts` holds the workers that reported; `child_blocked` counts
     the ones that could not be read and are therefore not judged.
@@ -317,8 +343,9 @@ def check_inputs(session_path, agent_type='token-shunt:bulk-reader',
     """
     if rows is None:
         rows = read_jsonl(session_path, max_bytes)
+    rows = current_request_rows(rows)
     runs = launches(session_path, agent_type=agent_type, rows=rows,
-                    max_bytes=max_bytes)
+                    max_bytes=max_bytes, require_launch=True)
     usable = [r for r in runs if r['text'] is not None]
     blocked = [r for r in runs if r['text'] is None]
     final = final_answer_from_rows(rows)

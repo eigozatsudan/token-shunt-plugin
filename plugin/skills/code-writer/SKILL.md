@@ -45,7 +45,10 @@ Examples:
 2. **Delegation.** `subagent_type` is exactly `token-shunt:code-writer`;
    `model` per --worker-model (auto starts with haiku). Pass: the spec,
    the reference path(s), the target path, and the **verification
-   command**. Include this response contract verbatim in every worker prompt,
+   command**. Put each reference on its own `Reference: <absolute path>`
+   line and the output on one `Target: <absolute path>` line. Preserve spaces
+   in these paths. The parent can use an explicit offset and limit on the
+   writer target for verification and follow-up edits. Include this response contract verbatim in every worker prompt,
    including retries and unreadable-reference requests:
 
    "Read the supplied reference before writing. Return only the target path,

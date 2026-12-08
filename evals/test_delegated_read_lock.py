@@ -61,6 +61,24 @@ class LockFixture(unittest.TestCase):
 
 
 class LockATests(LockFixture):
+    def test_writer_target_allows_only_targeted_reads_while_inputs_stay_locked(self):
+        target = self.files / 'output file.py'
+        target.touch()
+        prompt = 'Reference: %s\nTarget: %s' % (self.big, target)
+        self.record(self.launch(subagent_type='token-shunt:code-writer', prompt=prompt))
+        part = {'offset': 1, 'limit': 1}
+        self.assertIsNone(self.deny(self.read(target, extra=part)))
+        self.assertIsNotNone(self.deny(self.read(target)))
+        self.assertIsNotNone(self.deny(self.read(self.big, extra=part)))
+        self.record(self.launch(prompt='paths:\n%s (10 B)' % target))
+        self.assertIsNotNone(self.deny(self.read(target, extra=part)))
+
+    def test_a_legacy_input_lock_survives_a_writer_launch(self):
+        dp.state_file('s1', self.root).write_text(json.dumps([str(self.big)]))
+        self.record(self.launch(subagent_type='token-shunt:code-writer',
+                                prompt='Target: %s' % self.big))
+        self.assertIsNotNone(self.deny(self.read(self.big, extra={'offset': 1, 'limit': 1})))
+
     def test_a_delegated_path_is_denied_to_the_parent(self):
         self.record(self.launch(self.big))
         self.assertIsNotNone(self.deny(self.read(self.big)))

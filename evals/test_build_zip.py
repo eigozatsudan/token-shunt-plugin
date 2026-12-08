@@ -66,6 +66,20 @@ def hooks_json_command_names(hooks_json_path):
 
 
 class ZipVerificationTests(unittest.TestCase):
+    def test_shipped_archive_matches_plugin_contents(self):
+        plugin = ROOT / 'plugin'
+        files = {path.relative_to(plugin).as_posix(): path for path in plugin.rglob('*')
+                 if path.is_file() and '__pycache__' not in path.parts
+                 and path.suffix not in ('.pyc', '.pyo')}
+        with zipfile.ZipFile(ROOT / 'token-shunt.zip') as archive:
+            self.assertEqual(set(files), {f.filename for f in archive.infolist() if not f.is_dir()})
+            for name, source in files.items():
+                with self.subTest(name=name):
+                    self.assertTrue(archive.read(name) == source.read_bytes(),
+                                    f'Stale archive member {name}; run scripts/build-zip.sh')
+                    self.assertEqual(archive.getinfo(name).external_attr >> 16 & 0o111,
+                                     source.stat().st_mode & 0o111)
+
     def test_dirty_tree_build_excludes_caches_both_backends(self):
         for backend in ('zip', 'python3'):
             with self.subTest(backend=backend), tempfile.TemporaryDirectory() as tmp:

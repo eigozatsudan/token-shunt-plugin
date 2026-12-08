@@ -22,13 +22,13 @@ state, no session, an unwritable directory -- each reads as zero, and zero
 denies nothing. This holds the parent's intake down; it has no licence to
 break the session.
 """
-import errno
 import json
 import os
 from pathlib import Path
 import sys
 
 import delegated_paths
+import session_state
 
 # What section 5 will measure, and what the env var is set to in order to
 # turn the lock on. It is not the shipped default.
@@ -103,14 +103,10 @@ def budget(env=None):
 
 def ledger(session, root=None):
     """This session's running total. Anything unreadable reads as empty."""
-    source = state_file(session, root)
-    if not source:
-        return dict(EMPTY)
-    try:
-        with open(source, encoding='utf-8') as fh:
-            stored = json.load(fh)
-    except (OSError, ValueError):
-        return dict(EMPTY)
+    return _ledger(session_state.read_json(state_file(session, root)))
+
+
+def _ledger(stored):
     if not isinstance(stored, dict):
         return dict(EMPTY)
     taken, reads = stored.get('bytes'), stored.get('reads')
@@ -118,28 +114,9 @@ def ledger(session, root=None):
         return dict(EMPTY)
     if not isinstance(reads, int) or isinstance(reads, bool) or reads < 0:
         reads = 0
-    pending = [p for p in stored.get('pending', []) if isinstance(p, str)]
+    pending = stored.get('pending')
+    pending = [p for p in pending if isinstance(p, str)] if isinstance(pending, list) else []
     return {'bytes': taken, 'reads': reads, 'pending': pending}
-
-
-def _write(session, state, root=None):
-    """Store the ledger. A ledger that cannot be written charges nothing."""
-    target = state_file(session, root)
-    if not target:
-        return False
-    try:
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-                     | os.O_NOFOLLOW, 0o600)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            return False
-        return False
-    try:
-        with os.fdopen(fd, 'w') as fh:
-            json.dump(state, fh)
-    except OSError:
-        return False
-    return True
 
 
 def _parents_own(event):
@@ -200,7 +177,6 @@ def charge(event, root=None):
     session = event.get('session_id')
     if not isinstance(session, str) or not session:
         return 0
-    state = ledger(session, root)
     tool, taken = event.get('tool_name'), 0
     if tool == 'Read':
         path = _target(event)
@@ -212,17 +188,25 @@ def charge(event, root=None):
         # Re-deriving that classification here would mean a second copy of a
         # list whose own comment calls a missing entry a hole.
         call = event.get('tool_use_id')
-        if not isinstance(call, str) or call not in state['pending']:
+        if not isinstance(call, str) or not call:
             return 0
-        state['pending'] = [p for p in state['pending'] if p != call]
         taken = _bash_bytes(event.get('tool_response'))
     else:
         return 0
-    state['bytes'] += taken
-    state['reads'] += 1 if taken else 0
-    if not _write(session, state, root):
+    if tool == 'Read' and not taken:
         return 0
-    return taken
+
+    def accumulate(stored):
+        state = _ledger(stored)
+        if tool == 'Bash':
+            if call not in state['pending']:
+                return None
+            state['pending'] = [p for p in state['pending'] if p != call]
+        state['bytes'] += taken
+        state['reads'] += int(taken > 0)
+        return state
+
+    return taken if session_state.update_json(state_file(session, root), accumulate) else 0
 
 
 def mark_reader(event, root=None):
@@ -236,11 +220,14 @@ def mark_reader(event, root=None):
         return False
     if not isinstance(call, str) or not call:
         return False
-    state = ledger(session, root)
-    if call in state['pending']:
-        return True
-    state['pending'] = (state['pending'] + [call])[-PENDING_MAX:]
-    return _write(session, state, root)
+
+    def mark(stored):
+        state = _ledger(stored)
+        if call not in state['pending']:
+            state['pending'] = (state['pending'] + [call])[-PENDING_MAX:]
+        return state
+
+    return session_state.update_json(state_file(session, root), mark)
 
 
 def _over(session, root):

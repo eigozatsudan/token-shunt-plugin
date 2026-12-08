@@ -55,6 +55,14 @@ class ScopeFixture(unittest.TestCase):
 
 
 class DeclaredPathTests(ScopeFixture):
+    def test_contract_rows_preserve_spaces_and_do_not_lock_a_filename_prefix(self):
+        spaced = self.root / 'alpha.py copy'
+        spaced.touch()
+        self.declare('Inspect these files.\npaths:\n%s (6 B)\n%s (size unknown)'
+                     % (self.beta, spaced))
+        self.assertEqual(rs.declared_paths(self.event()), {str(self.beta), str(spaced)})
+        self.assertIsNone(rs.out_of_scope(self.event(), str(spaced)))
+
     def test_the_prompt_paths_are_the_scope(self):
         self.declare('Read %s and %s and answer.' % (self.alpha, self.beta))
         self.assertEqual(rs.declared_paths(self.event()),

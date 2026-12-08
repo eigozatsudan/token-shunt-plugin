@@ -61,11 +61,9 @@ bash evals/compare/drive.sh --pairs 5 \
     --cap 6.00 --reserve 0.55 --max-barren 3
 ```
 
-- **`--runs` を渡さない。** `drive.sh` は `--runs` を `spend.py` と
-  完走数の数え先にだけ使い、**`run.sh` には転送しない**（`RUNNER=(bash run.sh)`
-  を引数なしで呼ぶ）。run.sh は常に自分の `evals/compare/tmp/runs` へ書くので、
-  **`--runs` を渡すと cap が空のディレクトリを見て、いくら使っても 0 と答える。**
-  腕ごとの分離は worktree が既にしている（腕ごとに別の `tmp/runs`）。
+- この手順では腕ごとに worktree を分け、既定の `evals/compare/tmp/runs` を使う。
+  現行の `drive.sh --runs DIR` は、実行記録の保存、費用の集計、完走数の確認に
+  同じディレクトリを使う。
 - **`direct` は回さない。** direct モードはプラグインを読み込まないので
   Lock B の影響を受けず、§5.2 の比較対象（direct の最小 25,901 B）は
   アーカイブ済みの実測から取る。**同じ数字を買い直さない。**

@@ -21,40 +21,21 @@ tempfile.
 This prevents; it does not judge. Whether the answer came from the worker is
 `parent_no_read`'s question, in the eval.
 """
-import errno
 import json
 import os
 from pathlib import Path
 import sys
 
+import reader_scope
+import session_state
+
 WORKERS = ('token-shunt:bulk-reader', 'token-shunt:code-writer')
 TOOLS = ('Agent', 'Task')
-
-# `reader_scope.declared_paths` scans a launch prompt the same way, but from
-# the worker's transcript and for a different decision. Sharing one helper
-# would mean editing that module for this one; the ten lines are copied
-# deliberately, and the trailing set is kept identical on purpose.
-_TRAILING = '.,;:!?)]}>"\'*'
 
 DENY = ('%s is already with a worker. That worker read it; its report is '
         'the answer. If you need more from this file, start a new worker '
         'call with the same path -- do not read it here to check, to '
         'finish, or because it is small enough to pass.')
-
-
-def paths_in(text):
-    """Existing absolute paths named in a launch prompt, resolved."""
-    if not isinstance(text, str):
-        return set()
-    found = set()
-    for token in text.split():
-        start = token.find('/')
-        if start < 0:
-            continue
-        candidate = token[start:].strip(_TRAILING).rstrip('`')
-        if candidate and os.path.isfile(candidate):
-            found.add(os.path.realpath(candidate))
-    return found
 
 
 def launched(response):
@@ -92,19 +73,18 @@ def state_file(session, root=None):
     return base / (hashlib.sha256(session.encode()).hexdigest() + '.json')
 
 
+def _roles(stored):
+    # Existing sessions stored a list; each entry had a full Read lock.
+    if isinstance(stored, list):
+        return {p: 'input' for p in stored if isinstance(p, str)}
+    if isinstance(stored, dict):
+        return {p: role for p, role in stored.items() if role in ('input', 'target')}
+    return {}
+
+
 def locked(session, root=None):
-    """The paths this session has delegated. Unreadable state is empty."""
-    source = state_file(session, root)
-    if not source:
-        return set()
-    try:
-        with open(source, encoding='utf-8') as fh:
-            stored = json.load(fh)
-    except (OSError, ValueError):
-        return set()
-    if not isinstance(stored, list):
-        return set()
-    return {p for p in stored if isinstance(p, str)}
+    """All recorded paths, including writer targets."""
+    return set(_roles(session_state.read_json(state_file(session, root))))
 
 
 def record(event, root=None):
@@ -116,26 +96,31 @@ def record(event, root=None):
         return set()
     if not launched(event.get('tool_response')):
         return set()
-    paths = paths_in(inp.get('prompt'))
+    prompt = inp.get('prompt')
+    if not isinstance(prompt, str):
+        return set()
+    paths = reader_scope.paths_in(prompt)
+    targets = set()
+    if inp['subagent_type'] == 'token-shunt:code-writer':
+        references = reader_scope.writer_paths(prompt, 'reference')
+        declared = reader_scope.writer_paths(prompt, 'target')
+        if len(declared) == 1:
+            paths.update(declared)
+            targets = declared - references
     if not paths:
         return set()
+
+    def merge(stored):
+        roles = _roles(stored)
+        for path in paths:
+            if path in targets:
+                roles.setdefault(path, 'target')
+            else:
+                roles[path] = 'input'
+        return roles
+
     source = state_file(event.get('session_id'), root)
-    if not source:
-        return set()
-    merged = locked(event.get('session_id'), root) | paths
-    try:
-        fd = os.open(source, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-                     | os.O_NOFOLLOW, 0o600)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            return set()
-        return set()
-    try:
-        with os.fdopen(fd, 'w') as fh:
-            json.dump(sorted(merged), fh)
-    except OSError:
-        return set()
-    return paths
+    return paths if session_state.update_json(source, merge) else set()
 
 
 def deny_reason(event, root=None):
@@ -155,8 +140,14 @@ def deny_reason(event, root=None):
         resolved = os.path.realpath(target)
     except OSError:
         return None
-    if resolved not in locked(event.get('session_id'), root):
+    roles = _roles(session_state.read_json(state_file(event.get('session_id'), root)))
+    if resolved not in roles:
         return None
+    if roles[resolved] == 'target':
+        if all(type(inp.get(k)) is int and inp[k] > 0 for k in ('offset', 'limit')):
+            return None
+        return ('%s is a writer target. Use offset and limit to read the lines '
+                'needed for verification or an edit.' % target)
     return DENY % target
 
 

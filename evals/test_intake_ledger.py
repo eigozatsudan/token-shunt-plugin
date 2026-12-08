@@ -19,6 +19,7 @@ Charging is wider than denying on purpose (spec 3.3): a targeted Read is
 charged but never denied, because two eval cases in the release gate reach
 their Edit through a targeted Read of the original.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -80,6 +81,18 @@ class LedgerFixture(unittest.TestCase):
 
 
 class ChargingTests(LedgerFixture):
+    def test_parallel_reads_and_bash_completions_preserve_every_charge(self):
+        count = 16
+        bash = [{'session_id': 's1', 'tool_name': 'Bash', 'tool_use_id': str(i),
+                 'tool_response': {'stdout': 'xy'}} for i in range(count)]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            marks = list(pool.map(lambda event: il.mark_reader(event, self.root), bash))
+            self.assertEqual(marks, [True] * count)
+            calls = [self.done('abc')] * count + bash + bash
+            self.assertEqual(sum(pool.map(self.charge, calls)), 5 * count)
+        self.assertEqual(il.ledger('s1', self.root),
+                         {'bytes': 5 * count, 'reads': 2 * count, 'pending': []})
+
     def test_a_successful_parent_read_adds_its_body_bytes(self):
         self.charge(self.done('x' * 40))
         self.assertEqual(40, self.total())

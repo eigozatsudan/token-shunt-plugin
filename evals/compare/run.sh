@@ -55,8 +55,9 @@ write_skip() { # reason
 
 # ---------- runtime fixtures (generated, not committed) ----------
 setup_run() {
-  mkdir -p "$CMP/tmp/runs"
-  RUN_ROOT=$(mktemp -d "$CMP/tmp/runs/run.XXXXXXXX") || return 1
+  local runs=${TOKEN_SHUNT_RUNS_DIR:-$CMP/tmp/runs}
+  mkdir -p -- "$runs" || return 1
+  RUN_ROOT=$(mktemp -d "$runs/run.XXXXXXXX") || return 1
   TMP=$RUN_ROOT/work
   FIX=$TMP/fixtures
   export TOKEN_SHUNT_EVAL_FIXTURES=$FIX

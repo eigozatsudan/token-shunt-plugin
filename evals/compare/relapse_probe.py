@@ -95,7 +95,7 @@ def score_session(path, exists=os.path.exists):
     except se.TooLarge as exc:
         return dict(blank, reason=str(exc))
     child = got.get('child_texts')
-    earlier, closing = split_turn(session_rows)
+    earlier, closing = split_turn(se.current_request_rows(session_rows))
     if child is None or closing is None:
         return dict(blank, reason='worker output or final answer unobtainable')
     items = rc.check_child_items(child, exists)
