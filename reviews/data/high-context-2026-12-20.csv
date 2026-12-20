@@ -1,0 +1,14 @@
+n,effort,mode,rep,seconds,rc,first_input,first_hits,parent_cost,reader_cost,cost,matched,checked,lost,predictions,denials,source_checked,complete,stop_reason,issue
+0,high,seed,0,5.17,0,178285,0,35.666,0,35.666,0,0,0,0,0,,True,,
+1,high,direct,1,22.46,0,179236,0,42.62339,0,42.62339,0,0,0,1,0,True,True,True,
+2,high,mixed,1,47.96,0,183779,0,43.49293,0.04227125,43.53520125,1,5,0,1,0,True,True,True,incorrect_line_references
+3,high,same,1,50.62,0,182734,0,43.45436,4.90140,48.35576,1,8,0,1,0,True,True,True,
+4,xhigh,same,1,53.43,0,182734,0,45.52785,4.93660,50.46445,1,7,0,1,0,True,True,True,
+5,xhigh,mixed,1,44.26,0,183779,0,43.54877,0.0649885,43.6137585,1,5,0,1,0,True,True,True,
+6,xhigh,direct,1,23.56,0,182667,0,43.46622,0,43.46622,0,0,0,1,0,True,True,True,
+7,xhigh,direct,2,26.82,0,182667,0,43.64312,0,43.64312,0,0,0,1,0,True,True,True,
+8,xhigh,mixed,2,41.3,0,183779,0,43.61586,0.0650680,43.6809280,1,5,0,1,0,True,True,True,
+9,xhigh,same,2,55.38,0,182734,0,43.41465,4.91491,48.32956,1,5,0,1,0,True,True,True,
+10,high,same,2,50.42,0,182734,0,43.40529,4.92329,48.32858,1,6,0,1,0,True,True,True,
+11,high,mixed,2,44.71,0,183779,0,43.59015,0.06543325,43.65558325,1,7,0,1,0,True,True,True,incorrect_line_references
+12,high,direct,2,20.76,0,182667,0,43.43078,0,43.43078,0,0,0,1,0,True,True,True,
