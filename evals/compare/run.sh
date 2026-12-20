@@ -69,62 +69,22 @@ setup_run() {
   SNAP=$RUN_ROOT/snap
   MANIFEST=$RUN_ROOT/manifest.json
   mkdir -p "$VRD" "$SPD" "$TRD" "$SNAP"
-  # A case whose corpus is not on this machine must not be planned: a planned
-  # pair with no verdict makes the run incomplete, so skipping it later is
-  # too late.
-  local absent
-  absent=$(jq -r '.cases[] | select(has("external_root"))
-                  | .id + "\t" + .external_root' "$CMP/cases.json" \
-    | while IFS=$'\t' read -r cid env; do
-        external_ready "$env" || printf '%s\n' "$cid"
-      done | jq -Rsc 'split("\n") | map(select(length > 0))') || return 1
-  # A typo in the arm's own variable must not read as the baseline: such a
-  # run would bill, complete, and be filed under the wrong arm.
-  if [[ ! ${SESSION_BUDGET_BYTES:-0} =~ ^[0-9]+$ ]]; then
-    say "FAIL: SESSION_BUDGET_BYTES must be a whole number of bytes: ${SESSION_BUDGET_BYTES}"
+  # Freeze both the inputs and the selection before the first CLI call.
+  cp "$CMP/cases.json" "$RUN_ROOT/catalog.json" || return 1
+  local plan
+  if ! plan=$(SENDBACK=${SENDBACK:-off} SESSION_BUDGET_BYTES=${SESSION_BUDGET_BYTES:-0} \
+      WORKER_MSG_CAP=${WORKER_MSG_CAP:-0} python3 "$CMP/run_plan.py" "$RUN_ROOT/catalog.json" "$ONLY" "$SUITE" "$MODES" "$SLOTS" 2>&1); then
+    say "$plan"
     return 1
   fi
-  if [[ ! ${WORKER_MSG_CAP:-0} =~ ^[0-9]+$ ]]; then
-    say "FAIL: WORKER_MSG_CAP must be a whole number of characters: ${WORKER_MSG_CAP}"
+  if [[ -n ${TS_EXPECTED_PLAN:-} && $plan != "$TS_EXPECTED_PLAN" ]]; then
+    say "FAIL: run plan changed since driver preflight"
     return 1
   fi
-  # Which arm this run is. Lock B ships off and is turned on by an
-  # environment variable, so two runs of the same checkout differ only here;
-  # a run that never fired the lock is otherwise indistinguishable from a
-  # baseline one (the measured rate is 1 conversation in 14).
-  jq --arg only "$ONLY" --arg suite "$SUITE" --arg modes "$MODES" \
-     --arg slots "$SLOTS" --argjson absent "$absent" \
-     --argjson budget "${SESSION_BUDGET_BYTES:-0}" \
-     --argjson workercap "${WORKER_MSG_CAP:-0}" '
-    ($only | split(",") | map(select(length > 0))) as $ids |
-    ($modes | split(",") | map(select(length > 0))) as $ms |
-    ($slots | split(",") | map(select(length > 0))) as $sl |
-    def pairs: [.[] | .id as $id | .modes[] | {case:$id,mode:.}];
-    def selected: [.[] | .id as $id | .modes[]
-      | select(($ms | length) == 0 or (. as $m | $ms | index($m)))
-      | {case:$id,mode:.}
-      | select(($sl | length) == 0 or ((.case + "/" + .mode) as $p | $sl | index($p)))];
-    (.cases | pairs | map(.case + "/" + .mode)) as $declared |
-    # Suite X is the shelf for experiments: billed only when named, and kept
-    # out of `required` so an ordinary run is still complete without it.
-    (.cases | map(select(.suite != "X" or $suite == "X"))) as $usable |
-    {planned:($usable | map(select((($ids | length) == 0 or (.id as $i | $ids | index($i)))
-      and ($suite == "" or .suite == $suite)
-      and (.id as $i | $absent | index($i) | not))) | selected),
-     # `required` is what a complete suite means, so it never follows the
-     # selection: the shelf is out of it whether or not this run named it.
-     required:(.cases | map(select(.suite != "X")) | pairs),
-     unknown_slots:($sl | map(select(. as $p | $declared | index($p) | not))),
-     session_budget_bytes:$budget, worker_msg_cap:$workercap}' \
-    "$CMP/cases.json" >"$MANIFEST" || return 1
-  if ! jq -e '.unknown_slots | length == 0' "$MANIFEST" >/dev/null; then
-    say "FAIL: no declared case/mode for slot: $(jq -r '.unknown_slots | join(", ")' "$MANIFEST")"
-    return 1
-  fi
-  if ! jq -e '.planned | length > 0' "$MANIFEST" >/dev/null; then
-    say "FAIL: no cases match case='$ONLY' suite='$SUITE' modes='$MODES' slots='$SLOTS'"
-    return 1
-  fi
+  printf '%s\n' "$plan" >"$MANIFEST" || return 1
+  jq -c --slurpfile plan "$MANIFEST" '
+    .cases[] as $case | $plan[0].planned[] | select(.case == $case.id)
+    | {spec:$case, mode:.mode}' "$RUN_ROOT/catalog.json" >"$RUN_ROOT/selected.jsonl" || return 1
 }
 
 fresh_cwd() {
@@ -390,6 +350,11 @@ run_claude_resume() { # prompt transcript session-id extra-args...
 
 _claude_call() { # prompt transcript extra-args...
   local prompt=$1 out=$2; shift 2
+  # A run may contain dozens of calls. Reserve once per run in drive.sh,
+  # then check reported spend again before each probe, case and follow-up.
+  if [[ -n ${TS_SPEND_CAP:-} ]]; then
+    python3 "$CMP/spend.py" --cap "$TS_SPEND_CAP" "$(dirname "$RUN_ROOT")" >/dev/null || exit 3
+  fi
   (
     local name
     while IFS= read -r name; do
@@ -602,6 +567,12 @@ restore_fixtures() { [[ -f $SNAP/fx.tar ]] && (cd "$FIX" && tar xf "$SNAP/fx.tar
 
 # ---------- main ----------
 [[ ${BASH_SOURCE[0]} != "$0" ]] && return 0
+# Inspect the billable selection without changing last-run or starting probes.
+if [[ $ONLY == --plan ]]; then
+  (( $# <= 2 )) || { say 'usage: run.sh --plan [case-ids]' >&2; exit 2; }
+  exec python3 "$CMP/run_plan.py" "$CMP/cases.json" "${2:-}" "$SUITE" "$MODES" "$SLOTS"
+fi
+(( $# <= 1 )) || { say 'usage: run.sh [case-ids]' >&2; exit 2; }
 # Invalidate the previous summary before any work; interrupted runs must never
 # leave a previous successful result looking current. Per-run evidence survives.
 jq -nc '{selected_run_valid:false,release_eligible:false,errors:["run incomplete or interrupted"],generated_at:(now|todate)}' >"$LASTRUN" || exit 1
@@ -701,28 +672,24 @@ if (( FAIL > 0 )); then
   restore_fixtures; exit 1
 fi
 
+# Take the CLI version from the existing probe, without another CLI call.
+jq -s --slurpfile plan "$MANIFEST" '
+  $plan[0] + {cli_version: ([.[] | select(.type == "system" and .subtype == "init")
+    | .claude_code_version // .version][0])}' "$load_out" >"$MANIFEST.tmp" \
+  && mv "$MANIFEST.tmp" "$MANIFEST" || exit 1
+
 say "== cases =="
 say "probes: pass=$PASS fail=$FAIL"
 PASS=0; FAIL=0; FAILED=()
 CASE_N=0
-while IFS= read -r case; do
-  id=$(jq -r .id <<<"$case")
-  suite=$(jq -r .suite <<<"$case")
-  [[ -n $ONLY ]] && [[ ,$ONLY, != *,$id,* ]] && continue
-  [[ -n $SUITE && $suite != "$SUITE" ]] && continue
-  # Experiments are billed only when their suite is named (see setup_run).
-  [[ -z $SUITE && $suite == X ]] && continue
-  EXT=$(jq -r '.external_root // empty' <<<"$case")
-  EXT_PREFIX=$(jq -r '.external_prefix // empty' <<<"$case")
-  if [[ -n $EXT ]] && ! external_ready "$EXT"; then
-    say "SKIP $id: $EXT does not point at a corpus directory"
-    continue
-  fi
-  READ_MAX_OUTPUT_TOKENS=$(jq -er '.read_max_output_tokens // 25000 |
-    select(type == "number" and . > 0 and . == floor)' <<<"$case") || exit 1
-  for mode in $(jq -r '.modes[]' <<<"$case"); do
-    [[ -n $MODES && ,$MODES, != *,$mode,* ]] && continue
-    [[ -n $SLOTS && ,$SLOTS, != *,$id/$mode,* ]] && continue
+while IFS= read -r pair; do
+    case=$(jq -c .spec <<<"$pair") || exit 1
+    id=$(jq -r .id <<<"$case") || exit 1
+    mode=$(jq -r .mode <<<"$pair") || exit 1
+    EXT=$(jq -r '.external_root // empty' <<<"$case")
+    EXT_PREFIX=$(jq -r '.external_prefix // empty' <<<"$case")
+    READ_MAX_OUTPUT_TOKENS=$(jq -er '.read_max_output_tokens // 25000 |
+      select(type == "number" and . > 0 and . == floor)' <<<"$case") || exit 1
     CASE_N=$((CASE_N+1))
     # build prompt
     if [[ $mode == direct ]]; then
@@ -851,8 +818,7 @@ while IFS= read -r case; do
       fi
     fi
     restore_fixtures
-  done
-done < <(jq -c '.cases[]' cases.json)
+done <"$RUN_ROOT/selected.jsonl"
 
 # ---------- aggregate ----------
 say "== aggregate =="

@@ -9,9 +9,14 @@
 #   - records the probed CLI version (design §7); never a pin in plugin.json
 #   - hook-stdin dump: how-to only; a live delegated session is not a
 #     doctor fail (org auth may be off)
-# Live checks print "unconfirmed" and do NOT change the exit code: only a
-# missing jq, Bash < 4, or failure to save a confirmed probe is a hard fail.
+# --strict also fails on unconfirmed registration, worker models and Read events.
 set -u
+strict=0
+case "$#:${1-}" in
+  0:) ;;
+  1:--strict) strict=1 ;;
+  *) echo "usage: doctor.sh [--strict]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
 fail=0
@@ -30,12 +35,27 @@ printf '== jq ==\n'
 if command -v jq >/dev/null 2>&1; then
   printf 'jq: %s\n' "$(command -v jq)"
 else
-  printf 'MISSING jq — hooks will exit 2 on every Read/Bash/Agent\n'; fail=1
+  printf 'MISSING jq — the Bash hook will exit 2\n'; fail=1
 fi
+
+printf '== Python ==\n'
+if ! python3 -c 'import fcntl, time; time.monotonic_ns()' 2>/dev/null; then
+  printf 'MISSING Python 3.7+ with fcntl and monotonic_ns\n' >&2
+  exit 1
+fi
+python3 --version
+if [[ $have_claude -eq 1 ]] && ! command -v timeout >/dev/null 2>&1; then
+  printf 'MISSING timeout for CLI probes\n' >&2
+  exit 1
+fi
+(( fail == 0 )) || exit 1
 
 printf '== claude ==\n'
 if [[ $have_claude -eq 1 ]]; then
-  claude --version 2>/dev/null || printf 'claude present; --version failed\n'
+  if ! claude --version 2>/dev/null; then
+    printf 'claude present; --version failed\n'
+    (( strict )) && exit 1
+  fi
 else
   printf 'claude CLI missing — compare evals will skip, release blocked\n'
 fi
@@ -49,14 +69,15 @@ fi
 
 printf '== plugin load probe ==\n'
 if [[ $have_claude -eq 1 ]]; then
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d) || exit 1
   (cd "$tmp" && printf 'Reply with just OK' | timeout 120 claude -p \
       --output-format stream-json --verbose --setting-sources "" \
       --plugin-dir "$ROOT/plugin" >"$tmp/stream.jsonl" 2>/dev/null)
-  python3 - "$tmp/stream.jsonl" "$tmp/verdict" <<'PY'
+  python3 - "$tmp/stream.jsonl" "$tmp/verdict" "$strict" "$?" <<'PY'
 import json, os, sys
 path, verdict = sys.argv[1], sys.argv[2]
 init = {}
+completed = False
 if not os.path.exists(path) or os.path.getsize(path) == 0:
     print("plugin-load stream empty — agents not confirmed (auth may be off)")
     raise SystemExit(0)
@@ -67,6 +88,11 @@ for line in open(path):
         continue
     if e.get("type") == "system" and e.get("subtype") == "init":
         init = e
+    if e.get("type") == "result":
+        completed = e.get("is_error") is False
+if sys.argv[3] == "1" and (sys.argv[4] != "0" or not completed):
+    print("unconfirmed — plugin probe did not finish successfully")
+    raise SystemExit(0)
 if not init:
     print("no system/init in stream — agents not confirmed (auth may be off)")
     raise SystemExit(0)
@@ -95,7 +121,11 @@ if [[ $have_claude -eq 1 ]]; then
   if [[ ${CLAUDE_CODE_SUBAGENT_MODEL_FORCE:-0} == 1 ]]; then
     printf 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 — requested/actual model comparison is INVALID (forced override); probes below are informational only\n'
   fi
-  ptmp=$(mktemp -d)
+  if (( strict )) && [[ $plugin_probe_ok == 0 || ${CLAUDE_CODE_SUBAGENT_MODEL_FORCE:-0} == 1 ]]; then
+    printf 'strict check failed: registration unconfirmed or model forced\n' >&2
+    exit 1
+  fi
+  ptmp=$(mktemp -d) || exit 1
   printf 'alpha\nbeta\ngamma\n' > "$ptmp/sample.txt"
   probe_verdicts="$ptmp/verdicts"
   : > "$probe_verdicts"
@@ -103,10 +133,11 @@ if [[ $have_claude -eq 1 ]]; then
     printf -- '-- requested worker model: %s --\n' "$alias"
     (cd "$ptmp" && printf 'Use the Agent/Task tool exactly once with subagent_type "token-shunt:bulk-reader" and model "%s" to read %s and report the three words it contains. Then reply DONE.' \
         "$alias" "$ptmp/sample.txt" \
-      | timeout 80 claude -p --output-format stream-json --verbose --setting-sources "" \
-          --plugin-dir "$ROOT/plugin" --allowedTools "Task" \
+      | TOKEN_SHUNT_HOOK_LOG="$ptmp/$alias.hooklog" SCOPE_TRIAL_LOG="$ptmp/$alias.scope" \
+        timeout 80 claude -p --forward-subagent-text --output-format stream-json --verbose --setting-sources "" \
+          --plugin-dir "$ROOT/plugin" --allowedTools "Agent,Task" \
           >"$ptmp/$alias.jsonl" 2>/dev/null)
-    python3 - "$ptmp/$alias.jsonl" "$alias" "$probe_verdicts" <<'PY'
+    python3 - "$ptmp/$alias.jsonl" "$alias" "$probe_verdicts" "$strict" "$?" <<'PY'
 import json, os, sys
 path, alias, verdicts = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -148,7 +179,7 @@ for e in events:
         m = (e.get("message") or {}).get("model")
         if m:
             child_ids.add(m)
-result = next((e for e in events if e.get("type") == "result"), {})
+result = next((e for e in reversed(events) if e.get("type") == "result"), {})
 usage_models = sorted((result.get("modelUsage") or {}).keys())
 spawned = ((result.get("subagent_stats") or {}).get("by_type") or {})
 
@@ -199,7 +230,28 @@ if any(s in ("failed", "killed") for s in statuses if s):
     print("maxTurns: subagent stopped early — check the line above for partial/stop_reason")
 else:
     print("maxTurns: turn limit not reached by this probe; partial-on-turn-limit stays unconfirmed here")
-note(True, "probe completed")
+ok = (match and os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL_FORCE") != "1"
+      and sys.argv[5] == "0" and result.get("is_error") is False
+      and not any(s in ("failed", "killed") for s in statuses))
+if sys.argv[4] == "1":
+    def rows(suffix):
+        try:
+            with open(os.path.splitext(path)[0] + suffix) as source:
+                return [json.loads(line) for line in source]
+        except (OSError, ValueError):
+            return []
+    scoped = {(r.get("session_id"), r.get("agent_id")) for r in rows(".scope")
+              if r.get("event") == "scope" and r.get("session_id") and r.get("agent_id")}
+    sample = os.path.realpath(os.path.join(os.path.dirname(path), "sample.txt"))
+    confirmed = any(r.get("hook") == "record-coverage" and not r.get("is_error")
+                    and r.get("file_path") == sample and r.get("start") == 1
+                    and r.get("lines") == 3 and r.get("total") == 3
+                    and r.get("agent_type") == "token-shunt:bulk-reader"
+                    and (r.get("session_id"), r.get("agent_id")) in scoped
+                    for r in rows(".hooklog"))
+    print("worker Read events: " + ("confirmed" if confirmed else "unconfirmed"))
+    ok = ok and confirmed
+note(ok, "probe completed" if ok else "unconfirmed — model or event evidence incomplete")
 PY
   done
   if [[ -s $probe_verdicts ]] && ! grep -q '^unconfirmed' "$probe_verdicts" \
@@ -211,6 +263,10 @@ else
   printf 'skipped — claude CLI missing\n'
 fi
 
+if (( strict && (!have_claude || !plugin_probe_ok || !model_probe_ok) )); then
+  printf 'strict check failed: CLI, registration, model or worker Read not confirmed\n' >&2
+  exit 1
+fi
 printf '== minimum supported version record ==\n'
 record="$ROOT/docs/distribution/doctor-last-probe.txt"
 if [[ $have_claude -eq 1 && $plugin_probe_ok -eq 1 ]]; then
@@ -223,6 +279,10 @@ if [[ $have_claude -eq 1 && $plugin_probe_ok -eq 1 ]]; then
   else
     model_record='worker model resolution (haiku/sonnet): unconfirmed on this run'
   fi
+  identity_record='agent_type on PreToolUse stdin: confirm manually (see the hook stdin section)'
+  if (( strict )); then
+    identity_record='bulk-reader identity and sample Read range: confirmed via scope and coverage logs'
+  fi
   record_tmp=""
   if mkdir -p "$(dirname "$record")" && record_tmp=$(mktemp "${record}.XXXXXX"); then
     if printf '%s\n' \
@@ -231,7 +291,7 @@ if [[ $have_claude -eq 1 && $plugin_probe_ok -eq 1 ]]; then
       "claude --version: $ver" \
       'plugin + agent registration: confirmed' \
       "$model_record" \
-      'agent_type on PreToolUse stdin: confirm manually (see the hook stdin section)' \
+      "$identity_record" \
       'This file is a probe log, not a version pin. Do not copy a numeric floor into plugin.json.' \
       > "$record_tmp" && [[ ! -d $record ]] && mv -f -- "$record_tmp" "$record"; then
       printf 'recorded probed CLI version in %s\n' "$record"
@@ -264,11 +324,13 @@ agent_type. Missing worker identity cannot establish compatibility; missing
 required IDs for a recognized worker cause fail-closed exit 2.
 Remove the debug hook and captured payload afterward.
 
-TOKEN_SHUNT_HOOK_LOG records decisions only, not stdin; it cannot verify
-these stdin fields. Payloads may contain source paths and tool arguments.
+Strict mode checks for a successful sample Read via scope and coverage
+logs. These do not capture all input fields or test the failure path.
+Keep any debug payloads private. They may contain source paths and arguments.
 
-A missing dump is not a doctor failure (org auth may be off). Do not treat
-an incomplete live Agent session as a hard fail.
+A missing manual dump is not a doctor failure. Strict mode requires the
+live probes to complete successfully.
+
 EOF
 
 exit $fail

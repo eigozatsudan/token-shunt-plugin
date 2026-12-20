@@ -26,7 +26,8 @@ READ_TOOLS = {"Read"}
 BODY_TOOLS = {"cat", "head", "tail", "less", "more"}
 TS_HOOKS = ("check-file-size", "check-bash-read", "check-jq", "check-agent-model",
             "check-reader-contract", "check-final-answer", "check-grep-bounds",
-            "check-worker-resume", "check-worker-launch")
+            "check-worker-resume", "check-worker-launch", "check-delegated-read",
+            "check-intake-budget", "record-coverage", "record-delegated-paths", "record-intake")
 # Observed bootstrap matcher; the name alone cannot establish provenance.
 BUILTIN_HOOKS = {"SessionStart:startup"}
 # This CLI reports only the matcher in `hook_name` ("PreToolUse:Read"), never
@@ -36,6 +37,7 @@ BUILTIN_HOOKS = {"SessionStart:startup"}
 # hook responses it may produce. See `foreign_hooks` for the residual gap.
 TS_HOOK_NAMES = {"PreToolUse:Read", "PreToolUse:Bash", "PreToolUse:Agent",
                  "PreToolUse:Task", "PreToolUse:Agent|Task",
+                 "PreToolUse:SubagentHandback", "PostToolUse:SubagentHandback",
                  "PreToolUse:Grep", "PreToolUse:SendMessage",
                  "PostToolUse:Read", "PostToolUse:Bash",
                  "PostToolUse:Agent", "PostToolUse:Task",
@@ -2535,6 +2537,9 @@ def aggregate(verdict_dir, spec_dir, fix_dir, out_path, manifest_path=None):
                     "delta_usd": totals["auto"] - totals["direct"] if complete else None,
                     "regression": totals["auto"] > totals["direct"] if complete else None,
                     "release_gate": False}
+    product_defaults = (manifest.get("sendback") == "on" and
+                        all(type(manifest.get(k)) is int and manifest[k] == 0
+                            for k in ("worker_msg_cap", "session_budget_bytes")))
     out = {"generated_at": __import__("datetime").datetime.now().isoformat(),
            "cases": cases, "fail_count": fails, "errors": errors,
            # Which arm this run is. Lock B ships off and is switched on by
@@ -2549,7 +2554,12 @@ def aggregate(verdict_dir, spec_dir, fix_dir, out_path, manifest_path=None):
                                     if numeric(manifest.get("session_budget_bytes"))
                                     else 0),
            "selected_run_valid": fails == 0,
-           "release_eligible": fails == 0 and planned == mandatory,
+           "sendback": manifest.get("sendback"),
+           "revision": manifest.get("revision"), "cli_version": manifest.get("cli_version"),
+           "plugin_sha256": manifest.get("plugin_sha256"),
+           "catalog_sha256": manifest.get("catalog_sha256"),
+           "product_defaults": product_defaults,
+           "release_eligible": fails == 0 and planned == mandatory and product_defaults,
            "parent_token_deltas": deltas, "suite_cost_usd": cost_summary}
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)

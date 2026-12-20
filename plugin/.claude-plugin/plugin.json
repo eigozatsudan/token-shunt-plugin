@@ -1,7 +1,7 @@
 {
   "name": "token-shunt",
   "displayName": "Token Shunt",
-  "version": "0.1.0",
-  "description": "Keep large-file contents and boilerplate output out of the parent context by delegating to Haiku/Sonnet subagents. Requires jq and Python 3 on Unix. Do not enable alongside Spotify shunt.",
+  "version": "0.1.1",
+  "description": "Keep large-file contents and boilerplate output out of the parent context by delegating to Haiku/Sonnet subagents. Requires Bash 4+, jq and Python 3.7+ on Unix. Do not enable alongside Spotify shunt.",
   "keywords": ["delegation", "context", "hooks"]
 }

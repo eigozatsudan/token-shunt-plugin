@@ -83,10 +83,11 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual([True, False], [r['parent'] for r in got])
         self.assertEqual([10, 10], [r['covered'] for r in got])
 
+    def test_a_named_parent_is_counted(self):
+        self.assertTrue(read_coverage.rows([line(agent_type='reviewer')])[0]['parent'])
+
     def test_a_worker_known_only_by_its_type_is_not_filed_as_the_parent(self):
-        # intake_ledger.py:134 judges a parent by `not (agent_id or
-        # agent_type)`. Grouping on agent_id alone merges this worker's
-        # full-file reads into the parent's row.
+        # A plugin worker can still be recognised when agent_id is absent.
         got = read_coverage.rows([
             line(agent=None, start=1, lines=10),
             line(agent=None, agent_type='token-shunt:bulk-reader',

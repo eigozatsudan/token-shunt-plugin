@@ -1,0 +1,18 @@
+name: Offline checks
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hook, diagnostic and distribution tests
+        run: evals/run.sh
+      - name: Comparison runner and scoring tests
+        run: python3 -B -m unittest discover -s evals/compare -p 'test_*.py'
+      - name: Judge self-test
+        run: python3 -B evals/compare/judge.py --selftest

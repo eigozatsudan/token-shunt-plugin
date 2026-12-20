@@ -18,7 +18,7 @@ class RunnerIsolationTests(unittest.TestCase):
         source = Path(__file__).parent
         # judge.py imports parent_turn_reads for the follow-up turn file
         # naming; a module missing here makes the selftest abort run.sh.
-        for name in ("run.sh", "cases.json", "judge.py", "routing_checks.py",
+        for name in ("run.sh", "run_plan.py", "cases.json", "judge.py", "routing_checks.py",
                      "flow_checks.py", "report_text.py", "writer_unittest_check.py",
                      "parent_turn_reads.py"):
             shutil.copy2(source / name, self.compare / name)
@@ -151,6 +151,22 @@ cat "$MANIFEST"
             {"case": "auto-small-files", "mode": mode}
             for mode in ("direct", "haiku", "sonnet", "auto")])
         self.assertGreater(len(manifest["required"]), len(manifest["planned"]))
+
+    def test_preview_plan_is_free_and_preserves_previous_evidence(self):
+        summary = self.compare / 'last-run.json'
+        summary.write_text('previous')
+        cli = Path(self.temp.name) / 'claude'
+        cli.write_text('#!/bin/sh\ntouch "$0.called"\nexit 1\n')
+        cli.chmod(0o755)
+        env = dict(os.environ, SENDBACK='on', SUITE='', MODES='', SLOTS='',
+                   PATH=str(cli.parent) + os.pathsep + os.environ['PATH'])
+        result = subprocess.run(['bash', str(self.compare / 'run.sh'), '--plan', 'auto-small-files'],
+                                env=env, capture_output=True, text=True, check=True)
+        plan = json.loads(result.stdout)
+        self.assertEqual((plan['case_runs'], plan['probe_calls'], plan['sendback']), (4, 2, 'on'))
+        self.assertFalse(cli.with_suffix('.called').exists())
+        self.assertEqual(summary.read_text(), 'previous')
+        self.assertFalse((self.compare/'tmp').exists())
 
     def test_unknown_case_is_an_error_before_any_model_call(self):
         result = self.shell("ONLY=does-not-exist; SUITE=''; setup_run")

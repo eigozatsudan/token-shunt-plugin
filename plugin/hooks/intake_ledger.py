@@ -121,7 +121,7 @@ def _ledger(stored):
 
 def _parents_own(event):
     """The parent issued this, not a worker sharing the session."""
-    return not (event.get('agent_id') or event.get('agent_type'))
+    return delegated_paths.is_parent(event)
 
 
 def _target(event):

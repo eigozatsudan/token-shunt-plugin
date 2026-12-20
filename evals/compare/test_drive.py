@@ -34,6 +34,9 @@ class DriveFixture(unittest.TestCase):
         self.runs = self.root / "runs"
         self.runs.mkdir()
         self.log = self.root / "runner.log"
+        self.catalog = self.root / "test-cases.json"
+        self.catalog.write_text(json.dumps({"cases": [
+            {"id": x, "modes": ["auto"]} for x in ("c1", "c2")]}))
 
     def runner(self, body):
         """A stand-in for run.sh, recording each call in runner.log."""
@@ -45,11 +48,12 @@ class DriveFixture(unittest.TestCase):
 
     def completing_runner(self, cases=("c1", "c2")):
         """Writes a run directory with a summary naming every case."""
-        summary = json.dumps({"cases": {c: {"modes": {"auto": {}}} for c in cases}})
+        summary = json.dumps({"cases": {c: {"modes": {"auto": {"verdict": "pass"}}} for c in cases}})
         return self.runner(
             'd=$(mktemp -d "%s/run.XXXXXXXX")\n' % self.runs
             + 'mkdir -p "$d/transcripts"\n'
-            + "cat > \"$d/summary.json\" <<'EOF'\n" + summary + "\nEOF")
+            + "jq --argjson result '" + summary + "' '. + $result' "
+            + '<<<"$TS_EXPECTED_PLAN" > "$d/summary.json"')
 
     def barren_runner(self):
         """Fails the way the CLI outage failed: a directory and nothing in it."""
@@ -66,6 +70,8 @@ class DriveFixture(unittest.TestCase):
         if runner:
             environ["TS_RUNNER"] = runner
         environ.update(env or {})
+        if '--cases-file' not in args and 'auto-small-files' not in args:
+            args += ('--cases-file', str(self.catalog))
         return subprocess.run(["bash", str(DRIVE), *args],
                               capture_output=True, text=True, env=environ)
 
@@ -75,20 +81,78 @@ class TargetTests(DriveFixture):
         # Run the standard runner up to planning, with no model calls.
         runner = self.runner(
             'source "%s"\n' % DRIVE.with_name('run.sh').resolve()
-            + 'ONLY=auto-small-files; setup_run || exit 1\n'
+            + 'setup_run || exit 1\n'
             + '''echo '{"total_cost_usd": 0.50}' > "$TRD/case.jsonl"\n'''
-            + '''echo '{"cases":{"auto-small-files":{}}}' > "$RUN_ROOT/summary.json"''')
+            + '''jq '.cases = {"auto-small-files":{"modes":
+                (.planned | map({key:.mode,value:{verdict:"pass"}}) | from_entries)}}' "$MANIFEST" > "$RUN_ROOT/summary.json"''')
         runs = self.root / 'custom runs'
         relative = os.path.relpath(runs)
         got = self.drive('--pairs', '1', '--runs', relative, '--max-runs', '1',
                          '--cases', 'auto-small-files', runner=runner)
         self.assertEqual(got.returncode, 0, got.stderr)
-        self.assertEqual(1, len(list(runs.glob('run.*/manifest.json'))))
+        manifest, = runs.glob('run.*/manifest.json')
+        plan = json.loads(manifest.read_text())
+        self.assertEqual(len(plan['planned']), 4)
+        self.assertEqual({p['case'] for p in plan['planned']}, {'auto-small-files'})
         capped = self.drive('--pairs', '2', '--runs', relative, '--cap', '0.50',
                             '--cases', 'auto-small-files', runner=runner)
         self.assertEqual(capped.returncode, STOPPED, capped.stderr)
         self.assertIn('cap', capped.stderr)
         self.assertEqual(self.calls(), 1)
+
+    def test_incomplete_or_different_arms_are_not_reused(self):
+        runner = self.completing_runner()
+        args = ("--pairs", "1", "--runs", str(self.runs), "--cases", "c1,c2")
+        self.assertEqual(self.drive(*args, runner=runner).returncode, 0)
+        first, = self.runs.glob('*/summary.json')
+        data = json.loads(first.read_text())
+        data["cases"]["c1"]["modes"] = {"direct": {"verdict": "pass"}}
+        first.write_text(json.dumps(data))
+        for i, env in enumerate(({}, {"SENDBACK": "on"}, {"WORKER_MSG_CAP": "4000"},
+                                 {"SESSION_BUDGET_BYTES": "5"}), start=2):
+            got = self.drive(*args, runner=runner, env=env)
+            self.assertEqual(got.returncode, 0, got.stderr)
+            self.assertEqual(self.calls(), i)
+        self.assertEqual(self.drive(*args, runner=runner).returncode, 0)
+        self.assertEqual(self.calls(), 5)
+
+    def test_quality_failure_counts_but_missing_measurement_does_not(self):
+        runner = self.completing_runner()
+        args = ("--pairs", "1", "--runs", str(self.runs))
+        self.assertEqual(self.drive(*args, runner=runner).returncode, 0)
+        first, = self.runs.glob('*/summary.json')
+        data = json.loads(first.read_text())
+        outcome = data["cases"]["c1"]["modes"]["auto"]
+        for check, calls in (("accuracy", 1), ("run", 2)):
+            outcome.update(verdict="fail", checks={check: False})
+            first.write_text(json.dumps(data))
+            self.assertEqual(self.drive(*args, runner=runner).returncode, 0)
+            self.assertEqual(self.calls(), calls)
+
+    def test_reported_spend_stops_the_next_call_inside_a_run(self):
+        cli = self.root / 'claude'
+        cli.write_text("""#!/bin/sh
+echo call >> "$0.calls"
+echo '{"total_cost_usd":0.5}'
+""")
+        cli.chmod(0o755)
+        runner = self.runner(
+            'source "%s"\n' % DRIVE.with_name('run.sh').resolve()
+            + 'setup_run || exit 1\n'
+            + 'run_claude probe "$TRD/probe.jsonl"\n'
+            + 'run_claude_resume followup "$TRD/turn2.jsonl" id\n')
+        got = self.drive('--pairs', '1', '--runs', str(self.runs), '--cap', '0.5',
+                         '--cases', 'auto-small-files', runner=runner,
+                         env={'PATH': str(self.root) + os.pathsep + os.environ['PATH']})
+        self.assertEqual(got.returncode, STOPPED, got.stderr)
+        self.assertEqual(cli.with_suffix('.calls').read_text().splitlines(), ['call'])
+        self.assertEqual(self.calls(), 1)
+
+    def test_a_typo_in_a_mixed_selection_never_bills_the_valid_case(self):
+        got = self.drive("--pairs", "1", "--runs", str(self.runs),
+                         "--cases", "c1,typo", runner=self.completing_runner())
+        self.assertEqual(got.returncode, USAGE)
+        self.assertEqual(self.calls(), 0)
 
     def test_it_runs_until_the_target_is_reached(self):
         got = self.drive("--pairs", "3", "--runs", str(self.runs),
@@ -155,8 +219,8 @@ class StopTests(DriveFixture):
         # the wording registered. Editing cases.json mid-block ends it.
         cases = self.root / "cases.json"
         cases.write_text(json.dumps(
-            {"cases": [{"id": "c1", "prompt_delegate": "one"},
-                       {"id": "c2", "prompt_delegate": "two"}]}))
+            {"cases": [{"id": "c1", "modes": ["auto"], "prompt_delegate": "one"},
+                       {"id": "c2", "modes": ["auto"], "prompt_delegate": "two"}]}))
         runner = self.runner(
             'd=$(mktemp -d "%s/run.XXXXXXXX")\n' % self.runs
             + 'cat > "$d/summary.json" <<\'EOF\'\n'
@@ -175,8 +239,8 @@ class StopTests(DriveFixture):
     def test_an_unchanged_prompt_never_stops_the_loop(self):
         cases = self.root / "cases.json"
         cases.write_text(json.dumps(
-            {"cases": [{"id": "c1", "prompt_delegate": "one"},
-                       {"id": "c2", "prompt_delegate": "two"}]}))
+            {"cases": [{"id": "c1", "modes": ["auto"], "prompt_delegate": "one"},
+                       {"id": "c2", "modes": ["auto"], "prompt_delegate": "two"}]}))
         got = self.drive("--pairs", "2", "--runs", str(self.runs),
                          "--cases", "c1,c2", "--cases-file", str(cases),
                          runner=self.completing_runner())

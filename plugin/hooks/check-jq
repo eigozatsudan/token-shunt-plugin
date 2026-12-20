@@ -19,8 +19,8 @@ if ! command -v jq >/dev/null 2>&1; then
   add 'jq is not on PATH. The Bash PreToolUse hook fails closed (exit 2) on every Bash call until jq is installed.'
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-  add 'Python 3 is required for the Read size gate, the Agent model check, the bulk-reader runtime contract, the Grep bound, and the Stop/SubagentStop send-back. None of those hooks start without it, so treat every one of those rules as not applied.'
+if ! python3 -c 'import fcntl, time; time.monotonic_ns()' >/dev/null 2>&1; then
+  add 'Python 3.7+ with fcntl is required for the Read size gate, the Agent model check, the bulk-reader runtime contract, the Grep bound, and the Stop/SubagentStop send-back. None of those hooks start without it, so treat every one of those rules as not applied.'
 fi
 
 [ -z "$missing" ] && exit 0

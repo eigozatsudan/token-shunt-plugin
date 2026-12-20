@@ -23,6 +23,20 @@ class HookLoggingTests(unittest.TestCase):
             input='{"decision":"pass"}', text=True, timeout=2,
             env=dict(self.env, TOKEN_SHUNT_HOOK_LOG=str(target)), **kwargs)
 
+    def test_trial_logging_cannot_drop_a_sendback_or_pollute_stdout(self):
+        fifo = self.root / 'fifo'
+        os.mkfifo(fifo)
+        event = {'hook_event_name': 'SubagentStop', 'agent_type': 'token-shunt:bulk-reader',
+                 'last_assistant_message': 'The result is 42.'}
+        for path in (self.root / 'missing/log', fifo, '/dev/stdout', self.root / 'log'):
+            with self.subTest(path=path):
+                result = subprocess.run([str(HOOKS / 'check-final-answer')],
+                    input=json.dumps(event), text=True, capture_output=True, timeout=3,
+                    env=dict(self.env, SENDBACK_TRIAL_LOG=str(path), TOKEN_SHUNT_SENDBACK='on'))
+                self.assertEqual((result.returncode, result.stderr), (0, ''))
+                self.assertEqual(json.loads(result.stdout)['decision'], 'block')
+        self.assertEqual(json.loads((self.root/'log').read_text())['outcome'], 'blocked')
+
     def test_normal_append_and_private_creation(self):
         target = self.root / 'log'
         for _ in range(2):

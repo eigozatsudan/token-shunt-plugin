@@ -160,7 +160,7 @@ def reader_contract_denial(tr, call):
         # and was refused failed for child_extra_read exactly like one that
         # read through (reviews/scope-control-2026-09-16.md section 5).
         r'Read only the paths this invocation was given: [^\n]+\. This path '
-        r'came from another invocation; report partial and let the caller ask '
+        r'(?:came from another invocation|was not declared); report partial and let the caller ask '
         r'for it in a new one\.',
     )
     return reason if any(re.fullmatch('token-shunt: ' + p, reason) for p in patterns) else None

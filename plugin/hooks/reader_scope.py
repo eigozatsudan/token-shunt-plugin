@@ -103,17 +103,27 @@ def declared_paths(event):
 def paths_in(text):
     if not isinstance(text, str):
         return set()
+    lines = text.splitlines()
+    # In a contract the question may itself mention files. Only the final
+    # paths block declares inputs. Stop at the end of its contiguous rows.
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip().lower() == 'paths:':
+            found = set()
+            for line in lines[i + 1:]:
+                raw = line.strip()
+                path = _unquote(_SIZE.sub('', raw))
+                if not os.path.isabs(path):
+                    break
+                if os.path.isfile(path):
+                    found.add(os.path.realpath(path))
+            return found
+
     found = set()
-    for line in text.splitlines():
-        # Contract rows carry one path and an optional size on their own line.
+    for line in lines:
         raw = line.strip()
-        key, sep, value = raw.partition(':')
-        labeled = sep and key.lower() in ('reference', 'target')
-        if labeled:
-            raw = value.strip()
         size = _SIZE.search(raw)
         path = _unquote(raw[:size.start()] if size else raw)
-        if os.path.isabs(path) and (size or labeled or os.path.isfile(path)):
+        if os.path.isabs(path) and (size or os.path.isfile(path)):
             if os.path.isfile(path):
                 found.add(os.path.realpath(path))
             continue
@@ -133,8 +143,8 @@ def scope_reason(scope, path):
         return None
     if os.path.realpath(path) in scope:
         return None
-    return ('Read only the paths this invocation was given: %s. This path came '
-            'from another invocation; report partial and let the caller ask for '
+    return ('Read only the paths this invocation was given: %s. This path was '
+            'not declared; report partial and let the caller ask for '
             'it in a new one.' % ', '.join(sorted(scope)))
 
 
@@ -148,12 +158,5 @@ def log(rec, path=None):
     Opt-in and best effort. A hook that is deciding a Read must not fail, or
     decide differently, because telemetry could not be written.
     """
-    try:
-        path = path or os.environ.get(LOG_ENV)
-        if not path:
-            return
-        line = json.dumps(rec, ensure_ascii=False) + '\n'
-        with open(path, 'a', encoding='utf-8') as fh:
-            fh.write(line)
-    except Exception:
-        pass
+    from hook_log import append_record
+    append_record(path or os.environ.get(LOG_ENV), rec)

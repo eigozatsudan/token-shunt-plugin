@@ -13,8 +13,8 @@ not, because the worker shares the session and denying it would deny the
 delegation itself.
 
 Nothing known means nothing denied, the rule `reader_scope` already follows:
-an unwritable or unparsable state, a prompt with no path, a path that does
-not exist -- each yields an empty set, and an empty set refuses nothing. A
+an unwritable or unparsable state, or a prompt with no usable path yields
+an empty set. A declared writer target may still be awaiting creation. A
 lock that fails closed would break every Read in the session over a
 tempfile.
 
@@ -28,23 +28,11 @@ import sys
 
 import reader_scope
 import session_state
+from worker_launch import WORKERS, TOOLS, launched
 
-WORKERS = ('token-shunt:bulk-reader', 'token-shunt:code-writer')
-TOOLS = ('Agent', 'Task')
-
-DENY = ('%s is already with a worker. That worker read it; its report is '
-        'the answer. If you need more from this file, start a new worker '
+DENY = ('%s is already with a worker. Use its report when available. If you need more from this file, start a new worker '
         'call with the same path -- do not read it here to check, to '
         'finish, or because it is small enough to pass.')
-
-
-def launched(response):
-    """Did this call actually start a worker? Same reading as worker_launch."""
-    if isinstance(response, dict):
-        return not response.get('error')
-    if isinstance(response, str):
-        return 'error' not in response.lower()
-    return True
 
 
 def state_root(root=None):
@@ -99,14 +87,18 @@ def record(event, root=None):
     prompt = inp.get('prompt')
     if not isinstance(prompt, str):
         return set()
-    paths = reader_scope.paths_in(prompt)
     targets = set()
+    paths = None
     if inp['subagent_type'] == 'token-shunt:code-writer':
         references = reader_scope.writer_paths(prompt, 'reference')
         declared = reader_scope.writer_paths(prompt, 'target')
+        if references or declared:
+            paths = {p for p in references | declared if os.path.isfile(p)}
         if len(declared) == 1:
             paths.update(declared)
             targets = declared - references
+    if paths is None:
+        paths = reader_scope.paths_in(prompt)
     if not paths:
         return set()
 
@@ -123,12 +115,18 @@ def record(event, root=None):
     return paths if session_state.update_json(source, merge) else set()
 
 
+def is_parent(event):
+    # --agent also sets agent_type for the main thread. Preserve the
+    # exemption for our two workers if a CLI omits their agent_id.
+    return not event.get('agent_id') and event.get('agent_type') not in WORKERS
+
+
 def deny_reason(event, root=None):
     """Why this Read is refused, or None when it is allowed."""
     if not isinstance(event, dict) or event.get('tool_name') != 'Read':
         return None
     # The worker shares the session. Its Read is the delegation working.
-    if event.get('agent_id'):
+    if not is_parent(event):
         return None
     inp = event.get('tool_input')
     if not isinstance(inp, dict):
@@ -137,6 +135,11 @@ def deny_reason(event, root=None):
     if not isinstance(target, str) or not target:
         return None
     try:
+        if not os.path.isabs(target) and 'cwd' in event:
+            cwd = event['cwd']
+            if not isinstance(cwd, str) or not os.path.isabs(cwd):
+                return None
+            target = os.path.join(cwd, target)
         resolved = os.path.realpath(target)
     except OSError:
         return None

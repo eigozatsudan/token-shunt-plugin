@@ -10,9 +10,6 @@ import warnings
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-HOOKS = ('check-file-size', 'check-bash-read', 'check-jq', 'check-agent-model',
-         'check-reader-contract', 'check-final-answer', 'check-grep-bounds',
-         'check-worker-resume', 'check-worker-launch')
 
 
 def missing_hook_files(zip_path, hooks_dir):
@@ -65,6 +62,9 @@ def hooks_json_command_names(hooks_json_path):
     return names
 
 
+HOOKS = sorted(hooks_json_command_names(ROOT / 'plugin/hooks/hooks.json'))
+
+
 class ZipVerificationTests(unittest.TestCase):
     def test_shipped_archive_matches_plugin_contents(self):
         plugin = ROOT / 'plugin'
@@ -72,6 +72,8 @@ class ZipVerificationTests(unittest.TestCase):
                  if path.is_file() and '__pycache__' not in path.parts
                  and path.suffix not in ('.pyc', '.pyo')}
         with zipfile.ZipFile(ROOT / 'token-shunt.zip') as archive:
+            for hook in HOOKS:
+                self.assertTrue(archive.getinfo('hooks/' + hook).external_attr >> 16 & 0o111, hook)
             self.assertEqual(set(files), {f.filename for f in archive.infolist() if not f.is_dir()})
             for name, source in files.items():
                 with self.subTest(name=name):
@@ -89,6 +91,8 @@ class ZipVerificationTests(unittest.TestCase):
                 (root / 'scripts').mkdir()
                 shutil.copy2(ROOT / 'scripts/build-zip.sh', root / 'scripts/build-zip.sh')
                 shutil.copytree(ROOT / 'plugin', root / 'plugin')
+                for hook in HOOKS:
+                    (root / 'plugin/hooks' / hook).chmod(0o644)
                 for name in ('__pycache__/root.pyc', 'hooks/__pycache__/nested.pyc',
                              'hooks/loose.pyc', 'hooks/legacy.pyo'):
                     path = root / 'plugin' / name
@@ -97,7 +101,7 @@ class ZipVerificationTests(unittest.TestCase):
                 bindir = root / 'bin'
                 bindir.mkdir()
                 # The zip branch also exercises verification without Python.
-                for tool in ('bash', 'dirname', 'chmod', 'rm', 'awk', backend,
+                for tool in ('bash', 'dirname', 'chmod', 'rm', 'mv', 'mktemp', 'awk', backend,
                              *(['zipinfo'] if backend == 'zip' else [])):
                     os.symlink(shutil.which(tool), bindir / tool)
                 result = subprocess.run(['/bin/bash', str(root / 'scripts/build-zip.sh')],
@@ -133,18 +137,18 @@ class ZipVerificationTests(unittest.TestCase):
                                 with zipfile.ZipFile(archive, 'w') as z:
                                     z.writestr(prefix + '.claude-plugin/plugin.json', '{}')
                                     for hook in HOOKS:
-                                        if hook == 'check-agent-model' and defect == 'missing':
+                                        if hook == 'record-intake' and defect == 'missing':
                                             continue
                                         path = prefix + 'hooks/' + hook
-                                        if hook == 'check-agent-model' and defect == 'wrong_directory':
+                                        if hook == 'record-intake' and defect == 'wrong_directory':
                                             path = prefix + 'elsewhere/' + hook
                                         entry = zipfile.ZipInfo(path)
-                                        mode = 0o100644 if hook == 'check-agent-model' and defect == 'not_executable' else 0o100755
+                                        mode = 0o100644 if hook == 'record-intake' and defect == 'not_executable' else 0o100755
                                         if defect == 'mode_without_type':
                                             mode = 0o755
                                         entry.external_attr = mode << 16
                                         z.writestr(entry, '#!/bin/sh\n')
-                                        if hook == 'check-agent-model' and defect == 'duplicate':
+                                        if hook == 'record-intake' and defect == 'duplicate':
                                             z.writestr(entry, '#!/bin/sh\n')
                                     if defect == 'extra_manifest':
                                         z.writestr('other/.claude-plugin/plugin.json', '{}')
@@ -153,7 +157,7 @@ class ZipVerificationTests(unittest.TestCase):
                                                    'pyo': 'hooks/stale.pyo'}
                                     if defect in cache_paths:
                                         z.writestr(prefix + cache_paths[defect], 'stale')
-                            result = subprocess.run(['/bin/bash', '-c', verifier + '\nverify "$1"', 'test', str(archive)],
+                            result = subprocess.run(['/bin/bash', '-c', verifier + '\nverify "$@"', 'test', str(archive), *HOOKS],
                                                     env={**os.environ, 'PATH': str(bindir), 'LC_ALL': 'C'}, capture_output=True, text=True)
                             self.assertEqual(result.returncode == 0, defect in ('none', 'mode_without_type'), result.stderr)
 

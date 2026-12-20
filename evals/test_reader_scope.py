@@ -63,6 +63,16 @@ class DeclaredPathTests(ScopeFixture):
         self.assertEqual(rs.declared_paths(self.event()), {str(self.beta), str(spaced)})
         self.assertIsNone(rs.out_of_scope(self.event(), str(spaced)))
 
+    def test_paths_block_excludes_examples_and_following_prose(self):
+        self.declare('Does this refer to %s ?\npaths:\n%s (6 B)\nSee %s'
+                     % (self.beta, self.alpha, self.beta))
+        self.assertEqual(rs.declared_paths(self.event()), {str(self.alpha)})
+        self.assertIsNotNone(rs.out_of_scope(self.event(), str(self.beta)))
+
+    def test_missing_structured_input_never_falls_back_to_question(self):
+        self.declare('Is %s used?\npaths:\n/missing/file (size unknown)' % self.beta)
+        self.assertEqual(rs.declared_paths(self.event()), set())
+
     def test_the_prompt_paths_are_the_scope(self):
         self.declare('Read %s and %s and answer.' % (self.alpha, self.beta))
         self.assertEqual(rs.declared_paths(self.event()),

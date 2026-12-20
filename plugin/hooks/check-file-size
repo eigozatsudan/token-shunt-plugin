@@ -11,7 +11,6 @@ gone, so Read no longer needs Bash 4 or jq. What it does need is python3,
 and without python3 this hook cannot start at all: the Read size gate is
 then absent rather than blocking (README "依存不足からの復旧").
 """
-import io
 import json
 import os
 import re
@@ -91,18 +90,6 @@ def tool_input_field(name):
     return alternative(tool_input.get(name))
 
 
-def log_writer():
-    """`write-hook-log` as a module: it has no .py name to import by."""
-    import importlib.util
-    from importlib.machinery import SourceFileLoader
-    loader = SourceFileLoader('write_hook_log',
-                              os.path.join(HOOK_DIR, 'write-hook-log'))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
 def hook_log(decision, reason):
     """Optional telemetry. Runs in-process: the writer compares the target
     against the descriptors it holds, and in-process those are this hook's
@@ -118,14 +105,8 @@ def hook_log(decision, reason):
               'tool_use_id': EVENT.get('tool_use_id'),
               'session_id': EVENT.get('session_id'),
               'file_path': (tool_input or {}).get('file_path')}
-    stdin = sys.stdin
-    try:
-        sys.stdin = io.StringIO(json.dumps(record))
-        log_writer().main()
-    except Exception:
-        pass  # Optional telemetry must not affect hook decisions or output.
-    finally:
-        sys.stdin = stdin
+    from hook_log import append_record
+    append_record(os.environ.get('TOKEN_SHUNT_HOOK_LOG'), record)
 
 
 def hook_pass():
@@ -151,32 +132,25 @@ def file_size(path):
         return None
 
 
-def bounded_input(path):
-    """The producer the bash pipeline built: at most budget + 1 bytes from
-    the file, plus one fixed marker byte.
+def records(source):
+    """Count raw bytes through LF or EOF, with one byte to detect overflow.
 
-    The extra source byte detects overflow; the marker lets the parser tell
-    an unterminated final line from a terminated one without trusting stat
-    (procfs and concurrent growth can report 0). The marker is not counted
-    as a byte read from the file.
+    Bound partial lines too. A targeted Read stops consuming records as
+    soon as its last requested line has been counted.
     """
-    with open(path, 'rb') as source:
-        return source.read(SCAN_BUDGET_BYTES + 1) + b'.'
-
-
-def records(data):
-    """Per-line byte counts: the line's content plus the newline that ends it.
-
-    The final record of the marked input is the marker alone exactly when
-    the file ended with a newline; anything longer is an unterminated last
-    line, whose length is that record minus the marker.
-    """
-    parts = data.split(b'\n')
-    for index in range(1, len(parts)):
-        yield len(parts[index - 1]) + 1
-    trailing = len(parts[-1])
-    if trailing > 1:
-        yield trailing - 1
+    remaining = SCAN_BUDGET_BYTES + 1
+    size = 0
+    while remaining:
+        chunk = source.readline(min(remaining, 65536))
+        if not chunk:
+            break
+        size += len(chunk)
+        remaining -= len(chunk)
+        if chunk.endswith(b'\n'):
+            yield size
+            size = 0
+    if size:
+        yield size
 
 
 def scan_whole(data):
@@ -221,7 +195,8 @@ def full_file_verdict(path):
         return ('EXCEEDED', -1, size, size, 0)
     started = time.monotonic_ns()
     try:
-        verdict, lines, read_bytes = scan_whole(bounded_input(path))
+        with open(path, 'rb') as source:
+            verdict, lines, read_bytes = scan_whole(source)
     except Exception:
         # Read failures are undetermined deny, never a pass (§8.6).
         verdict, lines, read_bytes = 'UNDETERMINED', 0, 0
@@ -239,8 +214,8 @@ def range_scan(path, start, count):
         return (1, 1, 0, 0, 0, 0)
     started = time.monotonic_ns()
     try:
-        exceeded, undetermined, lines, byte_count, read_bytes = \
-            scan_range(bounded_input(path), start, count)
+        with open(path, 'rb') as source:
+            exceeded, undetermined, lines, byte_count, read_bytes = scan_range(source, start, count)
     except Exception:
         exceeded, undetermined, lines, byte_count, read_bytes = 1, 1, 0, 0, 0
     elapsed = time.monotonic_ns() - started
@@ -333,11 +308,12 @@ def record_sized():
     has been told the size: the Grep hook may treat those files as measured.
     The fallback wording carries no size and records nothing.
     """
-    if not shutil.which('python3') or not CONTRACT_SIZED:
+    # Codex reuses the range scanner without a native Grep hook.
+    helper = os.path.join(HOOK_DIR, 'check-grep-bounds')
+    if not CONTRACT_SIZED or not os.path.isfile(helper) or not shutil.which('python3'):
         return
     try:
-        subprocess.run(['python3', os.path.join(HOOK_DIR, 'check-grep-bounds'),
-                        '--sized'] + CONTRACT_SIZED,
+        subprocess.run(['python3', helper, '--sized'] + CONTRACT_SIZED,
                        input=RAW.rstrip(b'\n') + b'\n', stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
     except Exception:

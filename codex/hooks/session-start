@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+if (( BASH_VERSINFO[0] < 4 )) || ! command -v jq >/dev/null ||
+   ! python3 -c 'import fcntl, time; time.monotonic_ns()' >/dev/null 2>&1; then
+  printf '%s\n' '{"systemMessage":"token-shunt requires Bash 4+, jq and Unix Python 3.7+ with fcntl. Check PATH in an external terminal before relying on the hooks."}'
+fi
+exit 0

@@ -167,7 +167,8 @@ class AttemptTests(ProbeFixture):
         # succeeded would compare two different quantities.
         path = self.worker('Read %s.' % self.beta,
                            tool_use(self.alpha, 't1'),
-                           tool_result('t1', DENY, is_error=True))
+                           tool_result('t1', DENY.replace('came from another invocation',
+                                                          'was not declared'), is_error=True))
         got = sp.score_invocation(path)
         self.assertEqual([self.alpha], got['out_of_scope'])
         self.assertEqual([], got['succeeded'])

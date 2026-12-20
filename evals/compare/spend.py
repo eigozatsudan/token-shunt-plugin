@@ -19,6 +19,9 @@ was still under it when the last one started
 stop comes one run early, which is the only place it can come from a
 check that runs beforehand.
 
+The standard driver also checks the cap before each CLI call within a run.
+An in-flight call or missing CLI cost records can still overshoot the cap.
+
 Take the reserve from the HIGHEST recent per-run cost, not the average: an
 average that underestimates the expensive tail is how the $30 cap became
 $36.55 in the first place.
@@ -30,6 +33,7 @@ Exit codes: 0 under the cap, 3 at or over it, 2 for a usage error. Over-cap
 is its own code so a mistyped cap cannot be read as "stop".
 """
 import json
+import math
 import os
 import sys
 
@@ -51,7 +55,8 @@ def transcript_cost(path):
                     continue
                 if isinstance(row, dict) and 'total_cost_usd' in row:
                     value = row['total_cost_usd']
-                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                            and 0 <= value < float('inf')):
                         last = float(value)
     except OSError:
         return None
@@ -81,7 +86,7 @@ def amount(name, raw):
     except ValueError:
         print('%s must be a number: %s' % (name, raw), file=sys.stderr)
         return None
-    if not value > 0:
+    if not math.isfinite(value) or value <= 0:
         print('%s must be positive: %s' % (name, raw), file=sys.stderr)
         return None
     return value

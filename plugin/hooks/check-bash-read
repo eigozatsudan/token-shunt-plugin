@@ -836,7 +836,13 @@ interpreter_files() { # base; TOKS holds the command
       script_seen=1
       [[ -f $t ]] && continue
     fi
-    scan_text_for_files "$t"
+    # The tokenizer already preserved a quoted operand as a single word.
+    # Only split embedded program text when the word is not itself a file.
+    if [[ -f $t ]]; then
+      FILES+=("$t")
+    else
+      scan_text_for_files "$t"
+    fi
   done
   return 0
 }

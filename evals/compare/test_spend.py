@@ -58,6 +58,10 @@ class SpendTests(unittest.TestCase):
         result = self.spend(str(self.root))
         self.assertAlmostEqual(0.5, float(result.stdout.strip()))
 
+    def test_invalid_totals_cannot_erase_an_earlier_charge(self):
+        self.transcript("run.a", "case.jsonl", 0.5, float("nan"), -1, float("inf"))
+        self.assertEqual(3, self.spend("--cap", "0.50", str(self.root)).returncode)
+
     def test_a_broken_line_does_not_stop_the_count(self):
         # A truncated transcript is exactly when the caller needs the number.
         self.transcript("run.a", "case.jsonl", 0.5, junk=True)
@@ -145,7 +149,7 @@ class SpendTests(unittest.TestCase):
 
     def test_a_cap_that_is_not_a_positive_number_is_a_usage_error(self):
         # Distinct from the over-cap code, so a typo cannot read as "stop".
-        for bad in ("nonsense", "-1", "0"):
+        for bad in ("nonsense", "-1", "0", "inf", "nan"):
             with self.subTest(bad=bad):
                 result = self.spend("--cap", bad, str(self.root))
                 self.assertEqual(2, result.returncode)

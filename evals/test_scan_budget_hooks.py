@@ -63,6 +63,13 @@ class ScanBudgetHooksTest(unittest.TestCase):
         self.assert_budget_deny(self.read('medium.txt'))
         self.assert_budget_deny(self.bash('cat medium.txt'))
 
+    def test_long_lines_across_chunk_boundaries_and_unterminated_tail(self):
+        self.env['TOKEN_SHUNT_SCAN_BUDGET_BYTES'] = '200000'
+        (self.root / 'chunks.txt').write_bytes(b'a' * 65535 + b'\n' + b'b' * 65536 + b'\nx')
+        self.assertIsNone(self.read('chunks.txt', offset=1, limit=1))
+        self.assertEqual(self.read('chunks.txt', offset=2, limit=1)['permissionDecision'], 'deny')
+        self.assertIsNone(self.read('chunks.txt', offset=3, limit=1))
+
     def test_budget_boundary_and_final_newline(self):
         for body in [b'x' * 1024, b'x' * 1023 + b'\n']:
             (self.root / 'exact.txt').write_bytes(body)

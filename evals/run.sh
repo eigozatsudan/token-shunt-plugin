@@ -204,26 +204,11 @@ ERR=$(cat "$ERRF")
 rm -f "$ERRF"
 
 # Link targets must receive the same size gate as direct file paths.
-echo "== symlink regression checks =="
-python3 "$ROOT/evals/test_symlink_hooks.py" \
-  && record symlink-regressions 0 "" || record symlink-regressions 1 "symlink regression failed"
-echo "== cd regression checks =="
-python3 "$ROOT/evals/test_cd_hooks.py" \
-  && record cd-regressions 0 "" || record cd-regressions 1 "cd regression failed"
-echo "== scan budget regression checks =="
-python3 "$ROOT/evals/test_scan_budget_hooks.py" \
-  && record scan-budget-regressions 0 "" || record scan-budget-regressions 1 "scan budget regression failed"
-echo "== Bash operational regression checks =="
-python3 "$ROOT/evals/test_bash_operational_hooks.py" \
-  && record bash-operational-regressions 0 "" || record bash-operational-regressions 1 "Bash operational regression failed"
-
-echo "== review regression checks =="
-python3 -B "$ROOT/evals/test_review_hooks.py" \
-  && record review-regressions 0 "" || record review-regressions 1 "review regression failed"
-
-echo "== harness input regression checks =="
-python3 -B "$ROOT/evals/test_harness_inputs.py" \
-  && record harness-input-regressions 0 "" || record harness-input-regressions 1 "harness input regression failed"
+# Discover all top-level suites, including modules without unittest.main().
+# Check the committed ZIP before the builder can replace it.
+echo "== hook, doctor and archive regression checks =="
+python3 -B -m unittest discover -s "$ROOT/evals" -p 'test_*.py' \
+  && record offline-regressions 0 "" || record offline-regressions 1 "offline regression failed"
 
 echo "== model selection regression checks =="
 python3 -B -m unittest discover -s "$ROOT/evals/compare" -p test_unreadable_and_model.py \
@@ -232,13 +217,6 @@ python3 -B -m unittest discover -s "$ROOT/evals/compare" -p test_unreadable_and_
 echo "== cost probe metric checks =="
 python3 -B -m unittest discover -s "$ROOT/evals/compare" -p test_cost_probe_metrics.py \
   && record cost-probe-metrics 0 "" || record cost-probe-metrics 1 "cost probe metric regression failed"
-
-# These standalone suites are part of the result-accounted release checks.
-for suite in reader_contract reader_scope reader_call_contract delegated_read_lock intake_ledger grep_bounds bash_finding_fixes clean_context_fixes hook_logging doctor_record hook_dependencies; do
-  echo "== $suite regression checks =="
-  python3 -B "$ROOT/evals/test_${suite}.py" \
-    && record "$suite-regressions" 0 "" || record "$suite-regressions" 1 "$suite regression failed"
-done
 
 # --- special: marketplace schema (§13 marketplace-schema) ---
 echo "== marketplace-schema =="
@@ -254,10 +232,6 @@ if jq -e '.name | type == "string" and length > 0' "$ROOT/.claude-plugin/marketp
 else
   record marketplace-schema 1 "missing name / owner.name / plugins"
 fi
-
-echo "== archive verification regression checks =="
-python3 -B -m unittest discover -s "$ROOT/evals" -p test_build_zip.py \
-  && record archive-verification-regressions 0 "" || record archive-verification-regressions 1 "archive verification regression failed"
 
 # --- special: zip structure + exec bits (§13 zip-exec-bits) ---
 echo "== zip-exec-bits =="

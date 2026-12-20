@@ -107,15 +107,26 @@ def agent_tool_uses(rows):
 
 
 def worker_final_text(path, max_bytes=None):
-    """The last text block a worker emitted in its own transcript."""
-    last = None
+    """Prefer an acknowledged handback over the worker's closing text."""
+    last = delivered = None
+    pending = {}
     for entry in read_jsonl(path, max_bytes):
-        if entry.get('type') != 'assistant':
-            continue
         for block in _content(entry) or []:
-            if isinstance(block, dict) and block.get('type') == 'text':
-                last = block.get('text')
-    return last
+            if not isinstance(block, dict):
+                continue
+            if entry.get('type') == 'assistant':
+                if block.get('type') == 'text':
+                    last = block.get('text')
+                elif (block.get('type') == 'tool_use' and block.get('id')
+                      and block.get('name') == 'SubagentHandback'):
+                    message = (block.get('input') or {}).get('message')
+                    if isinstance(message, str) and message.strip():
+                        pending[block['id']] = message
+            elif entry.get('type') == 'user' and block.get('type') == 'tool_result':
+                message = pending.pop(block.get('tool_use_id'), None)
+                if message and not block.get('is_error'):
+                    delivered = message
+    return delivered or last
 
 
 def _clean_result(result):

@@ -43,6 +43,10 @@ class BashOperationalHooksTest(unittest.TestCase):
                     if result.stdout else "pass")
         self.assertEqual(observed, decision, command)
 
+    def test_interpreter_preserves_file_operand_with_spaces(self):
+        self.assert_command("sed -n '1,20p;p' 'file #name'", "deny",
+                            len(self.large) + 20 * 820)
+
     def test_redirect_spelling_words_preserve_following_operands(self):
         (self.root / "long.txt").write_bytes(b"x" * 82000)
         for name in (">", ">>", ">|", ">&", "2>", "22>", "&>", "&>>", ">file"):

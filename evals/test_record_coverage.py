@@ -148,6 +148,10 @@ class RecordTests(unittest.TestCase):
             self.assertEqual(str(real),
                              hook.record(event(path=str(dotted)))['file_path'])
 
+    def test_relative_request_is_resolved_against_event_cwd(self):
+        row = hook.record(dict(event(path='source.py'), cwd='/tmp/worktree'))
+        self.assertEqual(row['file_path'], os.path.realpath('/tmp/worktree/source.py'))
+
     def test_the_response_path_wins_over_the_requested_path(self):
         # `tool_response.file.filePath` is what the tool actually opened.
         got = hook.record(dict(event(), tool_input={'file_path': '/c/asked.py'}))

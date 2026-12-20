@@ -42,11 +42,14 @@ def record(event):
     failed = bool(response.get('is_error') or response.get('error')
                   or event.get('error'))
     content = file.get('content')
+    cwd = event.get('cwd')
+    if isinstance(cwd, str) and os.path.isabs(cwd) and not os.path.isabs(path):
+        path = os.path.join(cwd, path)
     return {
         'hook': 'record-coverage',
         'session_id': _str(event.get('session_id')),
         'agent_id': _agent(event.get('agent_id')),
-        # Both fields, because intake_ledger.py:134 needs both to tell a
+        # Both fields, because delegated_paths.is_parent needs both to tell a
         # parent from a worker sharing the session.
         'agent_type': _agent(event.get('agent_type')),
         # Aliases (symlink, `..`) split one file into two rows, so the same
@@ -74,9 +77,9 @@ def _str(value):
 
 
 def _agent(value):
-    """An agent field as intake_ledger.py:134 reads it: truthy means worker.
+    """Preserve worker names and the truthiness of the agent ID.
 
-    That line tests the raw value, so an `agent_id` of 7 is a worker to the
+    The ledger tests the raw ID, so an `agent_id` of 7 is a worker to the
     ledger. Dropping a non-string to None would file that worker's reads as
     the parent's, and worker rows sit at 1.0 by design. Falsiness is kept
     because `str(False)` is truthy: that would be the same error mirrored.

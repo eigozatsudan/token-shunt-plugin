@@ -52,10 +52,11 @@ class ReminderTests(unittest.TestCase):
         self.assertIn('addressed to you', note)
         self.assertIn('prompt', note)
 
-    def test_a_writer_launch_carries_it_too(self):
-        # check-final-answer judges retention for both worker types, so the
-        # reminder cannot be narrower than the check.
-        self.assertIsNotNone(wl.decide(launch('token-shunt:code-writer')))
+    def test_writer_reminder_matches_the_generation_contract(self):
+        note = wl.decide(launch('token-shunt:code-writer'))
+        self.assertIn('verification', note)
+        self.assertIn('stop_reason', note)
+        self.assertNotIn('confirmed:', note)
 
     def test_the_task_tool_name_is_the_same_launch(self):
         self.assertIsNotNone(

@@ -100,11 +100,11 @@ def _run(path):
 def _parent(row):
     """Whether the parent issued this read, not a worker sharing the session.
 
-    Both fields, because `intake_ledger.py:134` uses both: a worker whose
-    event carries only `agent_type` would otherwise be filed as the parent,
-    and a worker reads whole files by design.
+    Match delegated_paths.is_parent. A main thread may carry a name
+    via --agent. Our workers are recognized even if agent_id is missing.
     """
-    return not (row.get('agent_id') or row.get('agent_type'))
+    return not row.get('agent_id') and row.get('agent_type') not in (
+        'token-shunt:bulk-reader', 'token-shunt:code-writer')
 
 
 def sessions(records):

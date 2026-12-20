@@ -56,10 +56,10 @@ while (($#)); do
       case $1 in
         --pairs) pairs=$(whole pairs "$2") || exit "$USAGE" ;;
         --runs) runs=$2 ;;
-        --cases) cases=$2 ;;
+        --cases) cases=$2; [[ -n $cases ]] || die "empty --cases" "$USAGE" ;;
         --cases-file) cases_file=$2 ;;
-        --cap) cap=$2 ;;
-        --reserve) reserve=$2 ;;
+        --cap) cap=$2; [[ -n $cap ]] || die "empty --cap" "$USAGE" ;;
+        --reserve) reserve=$2; [[ -n $reserve ]] || die "empty --reserve" "$USAGE" ;;
         --max-barren) max_barren=$(whole max-barren "$2") || exit "$USAGE" ;;
         --max-runs) max_runs=$(whole max-runs "$2") || exit "$USAGE" ;;
       esac
@@ -76,39 +76,13 @@ done
 mkdir -p "$runs" || die "cannot create $runs" "$USAGE"
 runs=$(CDPATH= cd -- "$runs" && pwd -P) || die "cannot resolve $runs" "$USAGE"
 
-# The wording under test, fingerprinted before the first run. Recomputing it
-# each iteration is the whole point: an edit between runs would otherwise be
-# invisible in the record.
-prompts() {
-  [[ -n $cases ]] || return 0
-  local id
-  for id in ${cases//,/ }; do
-    jq -r --arg id "$id" '.cases[] | select(.id == $id)
-                          | (.prompt_delegate // .prompt_direct // "")' \
-      "$cases_file" 2>/dev/null
-  done | md5sum | cut -d' ' -f1
-}
-
-# Completed means a summary that names every case asked for -- one arm is
-# half a measurement, and a directory is not a measurement at all.
-completed() {
-  local dir n=0 want=${cases:-}
-  for dir in "$runs"/*/; do
-    [[ -d $dir ]] || continue
-    [[ -f $dir/summary.json ]] || continue
-    if [[ -z $want ]]; then
-      jq -e '(.cases | type) == "object" and (.cases | length) > 0' \
-        "$dir/summary.json" >/dev/null 2>&1 || continue
-    else
-      jq -e --arg want "$want" '. as $root
-        | ($want | split(",")) as $ids
-        | ($root.cases | type) == "object"
-          and all($ids[]; . as $id | $root.cases | has($id))' \
-        "$dir/summary.json" >/dev/null 2>&1 || continue
-    fi
-    n=$((n + 1))
-  done
-  printf '%s' "$n"
+# Share the exact selection with run.sh, including each experimental arm.
+# A custom catalogue is only meaningful with a matching custom runner.
+if [[ -z ${TS_RUNNER:-} ]] && ! cmp -s "$cases_file" "$CMP/cases.json"; then
+  die '--cases-file requires a matching TS_RUNNER' "$USAGE"
+fi
+plan_run() {
+  python3 "$CMP/run_plan.py" "$cases_file" "$cases" "${SUITE:-}" "${MODES:-}" "${SLOTS:-}"
 }
 
 # A guard says one of three things, and they are not interchangeable: under
@@ -131,11 +105,12 @@ else
   RUNNER=(bash "$CMP/run.sh")
 fi
 
-baseline=$(prompts)
+baseline=$(plan_run) || exit "$USAGE"
+jq -r '"planned per run: \(.case_runs) case/mode pairs, \(.probe_calls) probes, \(.followup_calls) follow-ups"' <<<"$baseline" >&2
 attempts=0
 
 while :; do
-  done_now=$(completed)
+  done_now=$(python3 "$CMP/run_plan.py" --count "$runs" <<<"$baseline") || exit "$USAGE"
   if ((done_now >= pairs)); then
     printf 'done: %d completed runs\n' "$done_now" >&2
     exit 0
@@ -145,8 +120,8 @@ while :; do
       "$attempts" "$max_runs" "$done_now" >&2
     exit "$STOPPED"
   fi
-  if [[ $(prompts) != "$baseline" ]]; then
-    printf 'stop: a case prompt changed during the block; %d completed\n' \
+  if ! current=$(plan_run) || [[ $current != "$baseline" ]]; then
+    printf 'stop: the plan or a case prompt changed during the block; %d completed\n' \
       "$done_now" >&2
     exit "$STOPPED"
   fi
@@ -158,5 +133,8 @@ while :; do
       ${reserve:+--reserve "$reserve"} "$runs"
   fi
   attempts=$((attempts + 1))
-  TOKEN_SHUNT_RUNS_DIR="$runs" "${RUNNER[@]}" || true
+  rc=0
+  TOKEN_SHUNT_RUNS_DIR="$runs" TS_EXPECTED_PLAN="$baseline" TS_SPEND_CAP="$cap" \
+    "${RUNNER[@]}" "$cases" || rc=$?
+  (( rc == STOPPED )) && exit "$STOPPED"
 done

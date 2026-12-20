@@ -77,7 +77,17 @@ class AggregateTests(unittest.TestCase):
                     p.write_text(json.dumps(v))
         status, out = self.run_aggregate()
         self.assertEqual(status, 0, out['errors'])
-        self.assertTrue(out['release_eligible'])
+        self.assertTrue(out['selected_run_valid'])
+        self.assertFalse(out['release_eligible'])  # No recorded arm.
+        for sendback, budget, cap, eligible in (
+                ('off', 0, 0, False), ('on', 8192, 0, False),
+                ('on', 0, 4000, False), ('on', 0, 0, True)):
+            self.manifest.update(sendback=sendback, session_budget_bytes=budget,
+                                 worker_msg_cap=cap)
+            status, out = self.run_aggregate()
+            self.assertEqual(status, 0)
+            self.assertEqual(out['sendback'], sendback)
+            self.assertEqual(out['release_eligible'], eligible)
 
     def test_the_full_suite_plus_an_experiment_is_not_release_eligible(self):
         # A release run is exactly the mandatory suite. An experiment shares

@@ -24,6 +24,7 @@ import sys
 
 import sendback_retention as rc
 import sendback_session as se
+import session_state
 
 LOG_ENV = 'SENDBACK_TRIAL_LOG'
 SIZE_ENV = 'TOKEN_SHUNT_SESSION_MAX_BYTES'
@@ -444,34 +445,48 @@ def relapse_state_path(session_id):
 
 
 def take_relapse_budget(session_id):
-    """Spend one relapse block for this session, or refuse.
-
-    No usable state means no budget: an unbounded relapse block is the loop
-    this hook must not start, so a session that cannot be tracked is left
-    suppressed.
-    """
+    """Atomically reserve the session's single extra repair."""
+    from pathlib import Path
     path = relapse_state_path(session_id)
     if not path:
         return False
-    try:
-        with open(path, 'a+', encoding='utf-8') as fh:
-            fh.seek(0)
-            raw = fh.read()
-            try:
-                state = json.loads(raw) if raw else {}
-            except ValueError:
-                state = {}
-            spent = state.get('relapse_blocks')
-            spent = spent if isinstance(spent, int) and spent >= 0 else 0
-            if spent >= RELAPSE_BUDGET:
-                return False
-            state['relapse_blocks'] = spent + 1
-            fh.seek(0)
-            fh.truncate()
-            fh.write(json.dumps(state))
-        return True
-    except OSError:
-        return False
+
+    def reserve(state):
+        if isinstance(state, dict) and state.get('relapse_blocks', 0) >= RELAPSE_BUDGET:
+            return None
+        return {'relapse_blocks': 1}
+
+    return session_state.update_json(Path(path), reserve)
+
+
+def handback_path(event):
+    """Keep delivery metadata per worker. Never persist its report here."""
+    from pathlib import Path
+    session, agent = event.get('session_id'), event.get('agent_id')
+    if not all(isinstance(s, str) and s for s in (session, agent)):
+        return None
+    path = relapse_state_path('handback\\0' + session + '\\0' + agent)
+    return Path(path) if path else None
+
+
+def handback(event, rec):
+    # A successful handback delivers the report before SubagentStop. The
+    # closing text then has no retention obligations. A denied attempt is
+    # not delivery, and the next attempt must be able to finish.
+    path = handback_path(event)
+    if rec['event'] == 'PostToolUse':
+        session_state.update_json(path, lambda _: {'delivered': True})
+        rec.update(outcome=NO_BLOCK, reason='handback delivered')
+        return rec, {}
+    inp = event.get('tool_input') or {}
+    rec, out = decide_worker(dict(event, last_assistant_message=inp.get('message')))
+    if not out:
+        return rec, {}
+    if not session_state.update_json(path, lambda prev: None if prev else {'repaired': True}):
+        rec.update(outcome=SUPPRESSED, reason='handback retry or state unavailable')
+        return rec, {}
+    return rec, {'hookSpecificOutput': {'hookEventName': 'PreToolUse',
+                 'permissionDecision': 'deny', 'permissionDecisionReason': out['reason']}}
 
 
 def relapse_reason(lost):
@@ -533,6 +548,14 @@ def decide(event):
         # Nothing is read, so a disabled hook costs one process start.
         rec.update(outcome=DISABLED, reason='%s is off' % SWITCH_ENV)
         return rec, {}
+    if event.get('agent_type') == WORKER_AGENT:
+        if rec['event'] in ('PreToolUse', 'PostToolUse') and event.get('tool_name') == 'SubagentHandback':
+            return handback(event, rec)
+        if rec['event'] == 'SubagentStop':
+            state = session_state.read_json(handback_path(event))
+            if isinstance(state, dict) and state.get('delivered'):
+                rec.update(outcome=NO_BLOCK, reason='worker already handed back its report')
+                return rec, {}
     if event.get('hook_event_name') == 'SubagentStop' or event.get('agent_id'):
         # A worker concluding, not the parent's answer. The parent's
         # retention contract says nothing about it; the reader contract
@@ -614,11 +637,8 @@ def decide(event):
 
 
 def log(rec, path=None):
-    path = path or os.environ.get(LOG_ENV)
-    if not path:
-        return
-    with open(path, 'a', encoding='utf-8') as fh:
-        fh.write(json.dumps(rec, ensure_ascii=False) + '\n')
+    from hook_log import append_record
+    append_record(path or os.environ.get(LOG_ENV), rec)
 
 
 def main(stdin=None, stdout=None):

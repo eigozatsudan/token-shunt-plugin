@@ -61,6 +61,21 @@ class LockFixture(unittest.TestCase):
 
 
 class LockATests(LockFixture):
+    def test_reader_only_locks_declared_paths_even_with_relative_read(self):
+        prompt = 'See %s ?\npaths:\n%s (200 B)' % (self.small, self.big)
+        self.record(self.launch(prompt=prompt))
+        self.assertIsNone(self.deny(self.read(self.small)))
+        event = dict(self.read(self.big.name), cwd=str(self.files))
+        self.assertIsNotNone(self.deny(event))
+
+    def test_writer_only_locks_reference_and_target(self):
+        target = self.files / 'not created.txt'
+        prompt = 'Example %s\nReference: %s\nTarget: %s' % (self.small, self.big, target)
+        self.record(self.launch(subagent_type='token-shunt:code-writer', prompt=prompt))
+        self.assertIsNone(self.deny(self.read(self.small)))
+        self.assertIsNotNone(self.deny(self.read(self.big)))
+        self.assertIsNotNone(self.deny(self.read(target)))
+
     def test_writer_target_allows_only_targeted_reads_while_inputs_stay_locked(self):
         target = self.files / 'output file.py'
         target.touch()

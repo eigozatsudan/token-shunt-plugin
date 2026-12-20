@@ -14,6 +14,17 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "SubagentHandback",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/check-final-answer",
+            "args": [],
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "Read",
         "hooks": [
           {
@@ -88,6 +99,17 @@
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": "SubagentHandback",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/check-final-answer",
+            "args": [],
+            "timeout": 10
+          }
+        ]
+      },
       {
         "matcher": "Agent|Task",
         "hooks": [

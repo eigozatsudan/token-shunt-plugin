@@ -479,6 +479,33 @@ class WorkerTests(HookFixture):
         ev.update(kw)
         return ev
 
+    def test_handback_checks_message_once_and_skips_only_after_delivery(self):
+        old = os.environ.get('TMPDIR')
+        os.environ['TMPDIR'] = self.dir
+        if old is None:
+            self.addCleanup(os.environ.pop, 'TMPDIR')
+        else:
+            self.addCleanup(os.environ.__setitem__, 'TMPDIR', old)
+        event = self.worker_event('Done.', hook_event_name='PreToolUse',
+                                  tool_name='SubagentHandback', tool_input={'message': 'Prose.'})
+        self.assertEqual(self.run_hook(event)['hookSpecificOutput']['permissionDecision'], 'deny')
+        self.assertEqual(self.run_hook(event), {})
+        self.assertEqual(self.run_hook(self.worker_event('Done.'))['decision'], 'block')
+        self.assertEqual(self.run_hook(dict(event, hook_event_name='PostToolUse')), {})
+        self.assertEqual(self.run_hook(self.worker_event('Done.')), {})
+        self.assertEqual(self.run_hook(self.worker_event('Done.', agent_id='other'))['decision'], 'block')
+
+    def test_handback_transcript_uses_only_successful_report(self):
+        report = {'type': 'tool_use', 'name': 'SubagentHandback', 'id': 'return',
+                  'input': {'message': self.line}}
+        for failed in (True, False):
+            result = {'type': 'tool_result', 'tool_use_id': 'return', 'is_error': failed}
+            with open(self.session, 'w') as f:
+                for row in [ts.assistant(report), {'type': 'user', 'message': {'content': [result]}},
+                            ts.assistant(ts.text('Done.'))]:
+                    print(json.dumps(row), file=f)
+            self.assertEqual(sh.se.worker_final_text(self.session), 'Done.' if failed else self.line)
+
     def test_a_report_with_no_confirmed_item_is_sent_back(self):
         rec, out = sh.decide(self.worker_event(
             'I read the three files and they define the user model.'))

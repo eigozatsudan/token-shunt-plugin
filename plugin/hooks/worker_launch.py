@@ -7,10 +7,9 @@ itself is stated where the parent is furthest from using it: in the skill
 it loaded, and in the deny that started the delegation -- a deny that an
 explicitly delegated call never sees at all.
 
-The worker's report reaches the parent as a `<task-notification>`, which
-no hook event observes (reviews/stop-hook-spec-2026-09-15.md section 1),
-so the launch is the last point at which anything can be said before the
-answer is written. PostToolUse is the event this CLI turns
+The launch reminder reaches the parent before the worker's report.
+A SubagentHandback check can guide the worker, but the parent still
+needs instructions on how to use the report. PostToolUse is the event this CLI turns
 `additionalContext` into a message on; PreToolUse accepts the field in its
 schema but delivers nothing, so the reminder rides the launch result
 rather than `check-agent-model`.
@@ -61,6 +60,10 @@ def decide(event):
         return None
     if not launched(event.get('tool_response')):
         return None
+    if inp['subagent_type'] == 'token-shunt:code-writer':
+        return ('Keep the writer’s target path, status and stop_reason. '
+                'Verify the generated artifact separately and report the '
+                'verification level and result. Do not paste generated code.')
     return REMINDER
 
 

@@ -50,6 +50,57 @@ printf '%s\\n' '{"type":"system","subtype":"init","plugins":[{"name":"token-shun
                 capture_output=True, text=True, timeout=15)
             return result, ('directory' if record.is_dir() else record.read_text()), list(record.parent.glob('*.??????'))
 
+    def test_strict_requires_registration_model_and_worker_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'scripts').mkdir()
+            script = root / 'scripts/doctor.sh'
+            shutil.copy2(ROOT / 'scripts/doctor.sh', script)
+            cli = root / 'claude'
+            cli.write_text("""#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1] == '--version':
+    print('test cli')
+    sys.exit(0)
+prompt = sys.stdin.read()
+issue = os.environ['ISSUE']
+worker = 'token-shunt:bulk-reader'
+print(json.dumps(dict(type='system', subtype='init', plugins=[dict(name='token-shunt')],
+                      agents=[] if issue == 'missing' else [worker, 'token-shunt:code-writer'])))
+if 'Use the Agent' in prompt:
+    model = 'haiku' if 'haiku' in prompt else 'sonnet'
+    print(json.dumps(dict(type='assistant', parent_tool_use_id='tool',
+                          message=dict(model='wrong' if issue == 'model' else model))))
+    identity = dict(agent_id='child', session_id='session')
+    with open(os.environ['SCOPE_TRIAL_LOG'], 'w') as out:
+        print(json.dumps(dict(identity, event='scope')), file=out)
+    if issue != 'coverage':
+        with open(os.environ['TOKEN_SHUNT_HOOK_LOG'], 'w') as out:
+            print(json.dumps(dict(identity, hook='record-coverage', agent_type=worker,
+                             start=1, lines=3, total=3, file_path=os.path.realpath('sample.txt'))), file=out)
+print(json.dumps(dict(type='result', is_error=issue == 'failed',
+                      subagent_stats=dict(by_type={worker: 1}))))
+""")
+            cli.chmod(0o755)
+            for issue in ('missing', 'model', 'coverage', 'failed', 'ok'):
+                with self.subTest(issue=issue):
+                    env = dict(os.environ, PATH=str(root) + ':' + os.environ['PATH'],
+                               ISSUE=issue, CLAUDE_CODE_SUBAGENT_MODEL_FORCE='0')
+                    proc = subprocess.run([str(script), '--strict'], env=env, timeout=15,
+                                          capture_output=True, text=True)
+                    self.assertEqual(proc.returncode == 0, issue == 'ok', proc.stdout + proc.stderr)
+                    self.assertEqual((root/'docs/distribution/doctor-last-probe.txt').exists(),
+                                     issue == 'ok')
+
+    def test_missing_python_fails_before_cli_probe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for tool in ('dirname', 'jq'):
+                os.symlink(shutil.which(tool), Path(directory) / tool)
+            proc = subprocess.run(['/bin/bash', str(ROOT/'scripts/doctor.sh')],
+                                  env={'PATH': directory}, capture_output=True, text=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn('MISSING Python', proc.stderr)
+
     def test_success_replaces_record(self):
         result, record, leftovers = self.run_doctor()
         self.assertEqual(0, result.returncode, result.stderr)

@@ -76,10 +76,9 @@ def without(mapping, *keys):
 class TopLevelAgentFieldsTests(unittest.TestCase):
     """agent_id / agent_type: which side of the reader contract issued this.
 
-    intake_ledger._parents_own (plugin/hooks/intake_ledger.py:143) is
-    `not (agent_id or agent_type)`. Losing both fields makes every worker
-    Read look like the parent's own -- the ledger would start charging (and
-    eventually denying) the parent for bytes its worker read on its behalf.
+    A named parent can carry agent_type. Our worker names still distinguish
+    a worker if the CLI omits its agent_id. Losing both fields makes every
+    worker Read look like the parent's own.
     """
 
     def setUp(self):
@@ -102,6 +101,13 @@ class TopLevelAgentFieldsTests(unittest.TestCase):
                      'tool_input': {'file_path': '/a.py'},
                      'tool_response': {'file': {'content': 'x' * 200}}},
                     **extra)
+
+    def test_a_named_parent_still_uses_the_budget(self):
+        event = self.read_event('named', agent_type='reviewer')
+        event['tool_response'] = {'file': {'content': 'x' * 101}}
+        self.assertEqual(il.charge(event, self.root), 101)
+        self.assertIsNotNone(il.deny_reason(event, self.root))
+        self.assertIsNone(il.deny_reason(dict(event, agent_id='child'), self.root))
 
     def test_a_worker_read_identified_by_agent_type_is_not_charged(self):
         charged = il.charge(self.read_event('s-type', agent_type='token-shunt:bulk-reader'), self.root)

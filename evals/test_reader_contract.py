@@ -320,7 +320,7 @@ class DeclaredScopeTests(unittest.TestCase):
     def test_a_path_from_an_earlier_invocation_is_refused(self):
         self.declare(self.beta)
         reason = self.pre(self.alpha)
-        self.assertIn('another invocation', reason)
+        self.assertIn('This path was not declared', reason)
         self.assertIn(str(self.beta), reason)
 
     def test_the_refusal_still_spends_the_attempt(self):
@@ -372,7 +372,7 @@ class DeclaredScopeTests(unittest.TestCase):
         # The refusal is the product; the record is not.
         with patch('reader_scope.log', side_effect=RuntimeError('disk full')):
             self.declare(self.beta)
-            self.assertIn('another invocation', self.pre(self.alpha))
+            self.assertIn('This path was not declared', self.pre(self.alpha))
 
     def test_the_scope_is_resolved_once_and_kept(self):
         self.declare(self.alpha)
