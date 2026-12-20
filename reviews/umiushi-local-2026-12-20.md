@@ -1,5 +1,7 @@
 # umiushi でのローカル運用試験（2026-12-20）
 
+その後の[実モデル試験と修正後の再生結果](umiushi-pilot-2026-12-20.md)も参照してください。
+
 ## Codex 版追加後の再試験
 
 Codex CLI 0.179.0 の一時 `CODEX_HOME` に `token-shunt-codex.zip` のローカルマーケットプレイスから登録した。`skills/list` でスキル2件、`hooks/list` で5イベントを確認。未承認のため、`doctor-codex.py --installed` は意図どおり非0で終了した。フックを自動承認せず、同じコミットのコピーで登録先の実行ファイルに合成入力を直接渡した。

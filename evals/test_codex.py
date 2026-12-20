@@ -170,6 +170,37 @@ class CodexTests(unittest.TestCase):
         self.assertEqual(self.stop('ok', agent_type='token_shunt_reader'), {})
         self.denied(self.bash("cat 'large file.ts'"))
 
+    def test_task_name_launch_matches_the_child_header_and_parent_turn(self):
+        log = self.root / 'trial.jsonl'
+        self.env['SENDBACK_TRIAL_LOG'] = str(log)
+        self.launched('{"task_name":"/root/radius"}')
+        transcript = self.root / 'child.jsonl'
+        meta = dict(id='child', parent_thread_id='s', agent_path='/root/radius')
+        transcript.write_text(json.dumps(dict(type='session_meta', payload=meta)) + '\ninvalid tail')
+        fact = 'confirmed: %s — radius verified' % self.big
+        self.assertEqual(self.stop(fact, agent_transcript_path=str(transcript)), {})
+        self.assertEqual(self.hook('Stop', last_assistant_message='lost')['decision'], 'block')
+        self.assertEqual(self.hook('Stop', last_assistant_message=fact), {})
+        self.assertEqual(self.hook('Stop', last_assistant_message='lost', turn_id='new'), {})
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertTrue(rows[0]['launch_matched'])
+        self.assertEqual([r['lost_lines'] for r in rows[1:]], [1, 0])
+        self.assertNotIn('radius verified', log.read_text())
+
+    def test_unrelated_or_incomplete_transcripts_never_attribute_a_report(self):
+        self.launched({'task_name': '/root/radius'})
+        transcript = self.root / 'child.jsonl'
+        meta = dict(id='child', parent_thread_id='s', agent_path='/root/radius')
+        for payload in (dict(meta, id='other'), dict(meta, parent_thread_id='other'),
+                        dict(meta, agent_path='/root/different'), {}, None):
+            transcript.write_text(json.dumps(dict(type='session_meta', payload=payload)))
+            fact = 'confirmed: %s — unrelated' % self.big
+            self.assertEqual(self.stop(fact, agent_transcript_path=str(transcript)), {})
+            self.assertEqual(self.hook('Stop', last_assistant_message='lost'), {})
+        transcript.write_text('{')
+        self.assertEqual(self.stop('ok', agent_type='token_shunt_reader',
+                                   agent_transcript_path=str(transcript))['decision'], 'block')
+
 
 if __name__ == '__main__':
     unittest.main()

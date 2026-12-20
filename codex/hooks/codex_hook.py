@@ -143,6 +143,39 @@ def workers(state):
     return {k: v for k, v in state.items() if isinstance(v, dict)}
 
 
+def task_key(name):
+    # Codex multi-agent v2 returns a canonical task path in place of an ID.
+    # Use a separate key space so a task name cannot shadow a thread ID.
+    if isinstance(name, str) and name.startswith('/') and len(name) > 1:
+        return 'task\0' + name
+    return None
+
+
+def worker_key(event, known):
+    agent = event.get('agent_id')
+    if not isinstance(agent, str) or not agent:
+        return None
+    if agent in known:
+        return agent
+    path = event.get('agent_transcript_path')
+    if not (known and isinstance(path, str) and os.path.isabs(path) and os.path.isfile(path)):
+        return None
+    # SubagentStop supplies the thread ID, not the task path. Read only
+    # the bounded session metadata header. Never guess by role or order.
+    try:
+        with open(path, 'rb') as source:
+            row = json.loads(source.readline(262144))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(row, dict) or row.get('type') != 'session_meta':
+        return None
+    meta = row.get('payload')
+    if (not isinstance(meta, dict) or meta.get('id') != agent or
+            meta.get('parent_thread_id') != event.get('session_id')):
+        return None
+    return task_key(meta.get('agent_path'))
+
+
 def after_launch(event, inp, role):
     reply = event.get('tool_response')
     if isinstance(reply, str):
@@ -154,7 +187,9 @@ def after_launch(event, inp, role):
         return {}
     agent = reply.get('agent_id')
     if not isinstance(agent, str) or not agent:
-        return {}
+        agent = task_key(reply.get('task_name'))
+        if not agent:
+            return {}
     turn = event.get('turn_id')
     if turn and sendback_stop.enabled() and role == READER:
         scope = [fingerprint(path) for path in reader_scope.paths_in(inp['message'])]
@@ -180,12 +215,14 @@ def fingerprints(text):
 
 
 def worker_stop(event):
-    agent = event.get('agent_id')
     path = state_path(event)
-    known = workers(session_state.read_json(path)).get(agent, {})
+    launches = workers(session_state.read_json(path))
+    agent = worker_key(event, launches)
+    known = launches.get(agent, {})
     if known.get('role', event.get('agent_type')) != READER:
         return {}
     rec, out = sendback_stop.decide_worker(dict(event, agent_type=sendback_stop.WORKER_AGENT))
+    rec['launch_matched'] = bool(known)
     append_record(os.environ.get('SENDBACK_TRIAL_LOG'), rec)
     if out or not known:
         return out
@@ -220,6 +257,11 @@ def parent_stop(event):
     expected = {h for item in known.values() if item.get('turn') == turn
                 for h in item.get('facts', [])}
     missing = expected - fingerprints(text)
+    if expected:
+        append_record(os.environ.get('SENDBACK_TRIAL_LOG'), {
+            'event': 'Stop', 'session_id': event.get('session_id'), 'turn_id': turn,
+            'expected_lines': len(expected), 'lost_lines': len(missing),
+            'outcome': 'blocked' if missing else 'no_block'})
     if not missing:
         return {}
     return {'decision': 'block', 'reason': 'token-shunt: restore the %d missing confirmed line(s) '

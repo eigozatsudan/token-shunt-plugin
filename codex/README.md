@@ -43,8 +43,8 @@ $token-shunt:code-writer /abs/src/example.ts を参照し、サブエージェ�
 
 - `PreToolUse` で Bash として渡されるシェル操作を調べます。既定ではファイルが350行または65,536バイトを超えると、`cat` などの全文読み取りを拒否します。明示的な1ファイルの `rg -n -m 10 pattern file` や `sed -n '1,20p' -- '/abs/file'` は位置や既知範囲の確認に使えます。複合コマンドや複雑な sed プログラムは共通の Bash 判定に戻します。
 - reader の指示は既存の絶対パスを最大3件、連続する読み取りを最大6回とします。writer は入力と出力を1件ずつ指定します。指定形式は対象の `spawn_agent` で検査します。シェルでは親子を常に区別できないため、読み取り回数・範囲の連続性・writer の変更先は指示に依存します。差分と検証結果を必ず確認してください。
-- `PostToolUse` で起動結果の `agent_id` を取得できた場合は、reader への委譲後に同じ入力を単純な `cat` で再取得する操作を制限します。標準の reader は先頭に `TOKEN_SHUNT_READER` を持つ呼び出しだけを対象にします。
-- `SubagentStop` で reader の報告を、`Stop` で親の回答への根拠行の転記を確認します。親の検査には起動時と終了時のセッション・エージェントの対応、親のターン ID と報告が必要です。照合できない場合は親を止めません。各停止時の差し戻しは最大1回です。`TOKEN_SHUNT_SENDBACK=off` で無効にできます。
+- `PostToolUse` で起動結果の `agent_id` または絶対形式の `task_name` を取得できた場合は、reader への委譲後に同じ入力を単純な `cat` で再取得する操作を制限します。標準の reader は先頭に `TOKEN_SHUNT_READER` を持つ呼び出しだけを対象にします。
+- `SubagentStop` で reader の報告を、`Stop` で親の回答への根拠行の転記を確認します。親の検査には起動時と終了時のセッション・エージェントの対応、親のターン ID と報告が必要です。起動結果が `task_name` の場合、`agent_transcript_path` の先頭行（最大256 KiB）の `session_meta` で子 ID・親 ID・`agent_path` を照合します。CLI の記録形式が変わった場合や一時セッションで記録が残らない場合は照合できないことがあります。照合できない場合は親を止めません。各停止時の差し戻しは最大1回です。`TOKEN_SHUNT_SENDBACK=off` で無効にできます。
 - `TOKEN_SHUNT_SESSION_BUDGET_BYTES` は既定0で無効です。正の値を設定すると、追跡対象のコマンドに対する出力が予算を超えた後の全文読み取りを制限します。計測は `tool_response` の文字列、`stdout` または `output` に基づきます。付帯情報が含まれたり、識別子や出力形式によって計測できない場合があります。課金上限ではありません。
 - サイズ設定は `TOKEN_SHUNT_MIN_LINES` と `TOKEN_SHUNT_MIN_BYTES` です。任意のプログラムや MCP の読み取り、組み立てたパス、全ツールの出力を網羅しません。`TOKEN_SHUNT_HOOK_LOG` と `SENDBACK_TRIAL_LOG` は任意です。コマンド、パスや判定理由を含むため、保存先と閲覧権限を管理してください。セッションごとの一時状態にはパスや根拠行の照合用ハッシュを保存します。
 
