@@ -4,6 +4,8 @@
 
 [使い方（Claude Code）](../README.md) · [使い方（Codex）](../codex/README.md#コスト予測を記録する任意) · [試行別 CSV](data/cost-prediction-2026-12-20.csv) · [再集計](data/cost-prediction-2026-12-20.py)
 
+続報の[複数プロジェクトでの試験運用](multi-project-pilot-2026-12-20.md)では、umiushi と Click で2ファイルを横断する調査とモデル自身による委譲判断も検証した。
+
 ## 記録の仕様
 
 `TOKEN_SHUNT_COST_LOG` に専用ファイルの絶対パスを指定した場合だけ、フックが JSONL に追記する。モデル呼び出しや対象本文の追加取得は行わない。識別できる子は除外する。許可、拒否、委譲の処理は予測を参照しない。拒否された試行でも予測が残る場合がある。

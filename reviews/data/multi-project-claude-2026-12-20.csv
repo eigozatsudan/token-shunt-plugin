@@ -1,0 +1,17 @@
+project,pattern,repeat,enabled,rc,reads,verified,hooks,predictions,uncertain
+umiushi,single,1,True,0,1,1,1,1,1
+umiushi,single,1,False,0,1,1,1,0,0
+umiushi,single,2,True,0,1,1,1,1,1
+umiushi,single,2,False,0,1,1,1,0,0
+umiushi,cross,1,True,0,2,2,2,2,2
+umiushi,cross,1,False,0,2,2,2,0,0
+umiushi,cross,2,True,0,2,2,2,2,2
+umiushi,cross,2,False,0,2,2,2,0,0
+click,single,1,True,0,1,1,1,1,1
+click,single,1,False,0,1,1,1,0,0
+click,single,2,True,0,1,1,1,1,1
+click,single,2,False,0,1,1,1,0,0
+click,cross,1,True,0,2,2,2,2,2
+click,cross,1,False,0,2,2,2,0,0
+click,cross,2,True,0,2,2,2,2,2
+click,cross,2,False,0,2,2,2,0,0
