@@ -334,6 +334,7 @@ def deny_contract(template_reason, fallback_reason):
 def main():
     global EVENT, RAW, PWD
     RAW, EVENT = hook_event.read_event('token-shunt: invalid hook stdin JSON')
+    hook_event.observe_cost(EVENT, 'claude')
     PWD = os.getcwd()
 
     # --- common 4: worker allowlist (exact match only) ---

@@ -29,6 +29,7 @@ def valid(event):
 def main():
     _, event = hook_event.read_event(
         'token-shunt: hook stdin and tool_input must be objects', valid)
+    hook_event.observe_cost(event, 'claude')
     tool_input = event.get('tool_input')
     tool_input = tool_input if isinstance(tool_input, dict) else {}
     if tool_input.get('subagent_type') in WORKERS \

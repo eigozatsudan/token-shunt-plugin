@@ -60,6 +60,8 @@ def bash_pre(event):
         # their raw bytes, so leave these operands with the Bash gate.
         if not path.lower().endswith(intake_ledger.BINARY):
             name = 'check-file-size'
+            # The internal range scan is not a separate Claude read event.
+            payload.pop('hook_event_name', None)
             payload.update(tool_name='Read', tool_input={
                 'file_path': path, 'offset': offset, 'limit': end - offset + 1})
     cat = CAT.fullmatch(command.strip(' \t'))
@@ -81,11 +83,90 @@ def bash_pre(event):
     head, sep, paths = reason.partition('\npaths:\n')
     head = head.replace('/token-shunt:bulk-reader', 'the token-shunt:bulk-reader skill')
     head = head.replace('targeted Read of the original', 'bounded sed -n line range')
+    if name == 'check-bash-read' and re.match(r'^sed[ \t]+-n[ \t]', command.lstrip()):
+        # The Bash fallback measures the file, not the selected output.
+        head = ("Use one range per sed command, e.g. sed -n '10,20p' -- '/absolute/path'. "
+                'Read separate ranges in separate calls. The file check reported: ' + head)
     decision['permissionDecisionReason'] = head + sep + paths
     return out
 
 
+# In v2, some model-generated launch messages are opaque to hooks. A
+# marked, literal size check can declare the same paths independently.
+# Do not collect ordinary shell history or attempt to decode messages.
+DECLARATION = re.compile(
+    r"wc[ \t]+-lc[ \t]+--(?P<files>(?:[ \t]+" + FILE + r"){1,3})"
+    r"[ \t]+# TOKEN_SHUNT_(?P<role>READER|WRITER)(?:[ \t]+(?P<target>/[^\r\n]+))?")
+OPAQUE = re.compile(r'gAAAA[A-Za-z0-9_-]{90,}={0,2}')
+
+
+def declaration_path(event):
+    path = state_path(event)
+    return path.with_suffix('.declaration.json') if path else None
+
+
+def declare(event, match):
+    import shlex
+    turn = event.get('turn_id')
+    if not turn:
+        return
+    files = shlex.split(match['files'])
+    target = match['target']
+    role = READER if match['role'] == 'READER' else WRITER
+    message = ''
+    response = event.get('tool_response')
+    failed = isinstance(response, dict) and response.get('exit_code', 0) != 0
+    if not failed and all(os.path.isabs(f) and os.path.isfile(f) for f in files):
+        if role == READER and not target:
+            message = 'paths:\n' + '\n'.join(files)
+        elif role == WRITER and len(files) == 1 and target:
+            message = 'Reference: %s\nTarget: %s' % (files[0], target)
+
+    def save(state):
+        if not isinstance(state, dict) or state.get('turn') != turn:
+            state = {'turn': turn, 'calls': {}}
+        state['pending'] = {'role': role, 'message': message}
+        return state
+
+    session_state.update_json(declaration_path(event), save)
+
+
+def declared_message(event, role, pre):
+    # Reserve one declaration per tool call so interleaved PostToolUse
+    # events cannot take each other's scope.
+    turn, call = event.get('turn_id'), event.get('tool_use_id')
+    if not turn or not isinstance(call, str) or not call:
+        return None
+    message = None
+
+    def take(state):
+        nonlocal message
+        if not isinstance(state, dict) or state.get('turn') != turn:
+            return None
+        calls = state['calls']
+        entry = state.get('pending') if pre else calls.get(call)
+        if not entry or entry['role'] != role:
+            return None
+        if pre:
+            if call in calls:
+                return None
+            calls[call] = state.pop('pending')
+            state['calls'] = dict(list(calls.items())[-32:])
+        else:
+            del calls[call]
+        message = entry['message']
+        return state
+
+    if session_state.update_json(declaration_path(event), take):
+        return message
+    return None
+
+
 def bash_post(event):
+    command = event['tool_input'].get('command')
+    match = DECLARATION.fullmatch(command.strip(' \t')) if isinstance(command, str) else None
+    if match:
+        declare(event, match)
     if not intake_ledger.budget():
         return {}
     response = event.get('tool_response')
@@ -279,8 +360,23 @@ def dispatch(event):
     inp = event.get('tool_input')
     if tool == 'Bash':
         return bash_pre(event) if pre else bash_post(event)
-    if tool == 'spawn_agent' and isinstance(inp, dict):
+    # CLI 0.179.0 v2 concatenates the namespace and function in hook events.
+    if tool in ('spawn_agent', 'collaborationspawn_agent') and isinstance(inp, dict):
         role = role_of(inp)
+        if (tool == 'collaborationspawn_agent' and isinstance(inp.get('message'), str)
+                and OPAQUE.fullmatch(inp['message'])):
+            fallback = {'explorer': READER, 'worker': WRITER}.get(inp.get('agent_type'))
+            if not role and fallback and inp.get('task_name') == fallback:
+                role = fallback
+            if role:
+                message = declared_message(event, role, pre)
+                if not message:
+                    if not pre:
+                        return {}
+                    marker = 'READER' if role == READER else 'WRITER /absolute/target'
+                    return deny("Opaque launch. First run a separate wc -lc -- '/absolute/file' "
+                                "# TOKEN_SHUNT_" + marker + " in this turn.")
+                inp = dict(inp, message=message)
         if role:
             return launch_check(inp, role) if pre else after_launch(event, inp, role)
     return {}
@@ -289,6 +385,7 @@ def dispatch(event):
 if __name__ == '__main__':
     _, event = hook_event.read_event('token-shunt: expected a Codex event object')
     try:
+        hook_event.observe_cost(event, 'codex')
         result = dispatch(event)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
         if event.get('hook_event_name') == 'PreToolUse':

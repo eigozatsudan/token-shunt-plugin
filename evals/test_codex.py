@@ -116,6 +116,16 @@ class CodexTests(unittest.TestCase):
         self.big.write_bytes(b'a' * 70000)
         self.denied(self.bash("sed -n '1p' 'large file.ts'"))
 
+    def test_separate_sed_ranges_are_guided_without_relaxing_the_gate(self):
+        for path in (self.plugin/'skills/bulk-reader/SKILL.md',
+                     self.market/'agents/token_shunt_reader.toml'):
+            self.assertIn('one range per sed command', path.read_text())
+        reason = self.denied(self.bash("sed -n '4,14p;479,501p' -- 'large file.ts'"))
+        self.assertIn('one range per sed command', reason)
+        self.assertIn(str(self.big), reason.partition('\npaths:\n')[2])
+        for span in ('4,14p', '479,501p'):
+            self.assertEqual(self.bash("sed -n '%s' -- 'large file.ts'" % span), {})
+
     def test_budget_pairs_calls_and_respects_session(self):
         self.env['TOKEN_SHUNT_SESSION_BUDGET_BYTES'] = '5'
         self.assertEqual(self.bash('cat small.ts'), {})
@@ -186,6 +196,78 @@ class CodexTests(unittest.TestCase):
         self.assertTrue(rows[0]['launch_matched'])
         self.assertEqual([r['lost_lines'] for r in rows[1:]], [1, 0])
         self.assertNotIn('radius verified', log.read_text())
+
+    def test_v2_namespaced_launch_checks_paths_and_enforces_retention(self):
+        # CLI 0.179.0 sends the concatenated name to both hooks, but the
+        # transcript records namespace and name in separate fields.
+        tool = 'collaborationspawn_agent'
+        inp = dict(agent_type='token_shunt_reader', task_name='radius', message=self.prompt)
+        bad = dict(inp, message='TOKEN_SHUNT_READER\npaths:\nrelative.ts')
+        self.denied(self.hook('PreToolUse', tool, bad))
+        unrelated = dict(bad, agent_type='explorer', message='unrelated')
+        self.assertEqual(self.hook('PreToolUse', tool, unrelated), {})
+        self.assertEqual(self.hook('PreToolUse', tool, inp), {})
+        self.hook('PostToolUse', tool, inp, tool_response='{"task_name":"/root/radius"}')
+        self.assertIn('worker', self.denied(self.bash("cat 'large file.ts'")))
+        log = self.root/'trial.jsonl'
+        self.env['SENDBACK_TRIAL_LOG'] = str(log)
+        transcript = self.root/'reader.jsonl'
+        meta = dict(id='child', parent_thread_id='s', agent_path='/root/radius')
+        transcript.write_text(json.dumps(dict(type='session_meta', payload=meta)) + '\n')
+        first = 'confirmed: %s — settings' % self.big
+        both = first + '\nconfirmed: %s — usage' % self.big
+        self.assertEqual(self.stop(both, agent_type='token_shunt_reader',
+                                   agent_transcript_path=str(transcript)), {})
+        self.assertEqual(self.hook('Stop', last_assistant_message=first)['decision'], 'block')
+        self.assertEqual(self.hook('Stop', last_assistant_message=both), {})
+        worker, missing, restored = map(json.loads, log.read_text().splitlines())
+        self.assertTrue(worker['launch_matched'])
+        self.assertEqual((missing['expected_lines'], missing['lost_lines']), (2, 1))
+        self.assertEqual(restored['lost_lines'], 0)
+
+    def declare(self, files, marker='READER', **kw):
+        command = "wc -lc -- %s # TOKEN_SHUNT_%s" % (
+            ' '.join("'%s'" % f for f in files), marker)
+        self.assertEqual(self.bash(command), {})
+        self.hook('PostToolUse', 'Bash', {'command': command}, **kw)
+
+    def test_opaque_declaration_is_scoped_and_consumed_once(self):
+        tool = 'collaborationspawn_agent'
+        inp = dict(agent_type='token_shunt_reader', message='gAAAA' + 'A' * 100)
+        self.denied(self.hook('PreToolUse', tool, inp))
+        self.declare([self.big], tool_response={'exit_code': 1})
+        self.denied(self.hook('PreToolUse', tool, inp, tool_use_id='failed'))
+        self.declare([self.big])
+        for mismatch in (dict(turn_id='other'), dict(session_id='other')):
+            self.denied(self.hook('PreToolUse', tool, inp, **mismatch))
+        self.denied(self.hook('PreToolUse', tool, dict(inp, message='missing paths')))
+        self.assertEqual(self.hook('PreToolUse', tool, inp), {})
+        self.denied(self.hook('PreToolUse', tool, inp, tool_use_id='next'))
+        self.assertEqual(self.hook('PostToolUse', tool, inp, tool_use_id='wrong',
+                                   tool_response={'agent_id': 'other'}), {})
+        self.hook('PostToolUse', tool, inp, tool_response={'agent_id': 'child'})
+        self.assertEqual(self.stop('confirmed: %s — outside' % self.small)['decision'], 'block')
+        self.assertEqual(self.stop('confirmed: %s — inside' % self.big), {})
+        self.assertEqual(self.hook('Stop', last_assistant_message='lost')['decision'], 'block')
+        self.denied(self.hook('PreToolUse', tool, inp))
+
+    def test_opaque_writer_and_explorer_do_not_mix_roles(self):
+        tool = 'collaborationspawn_agent'
+        inp = dict(agent_type='explorer', task_name='token_shunt_reader',
+                   message='gAAAA' + 'A' * 100)
+        self.assertEqual(self.hook('PreToolUse', tool, dict(inp, task_name='other')), {})
+        writer = dict(inp, agent_type='token_shunt_writer')
+        self.declare([self.small], 'WRITER ' + str(self.root/'new file.ts'))
+        self.denied(self.hook('PreToolUse', tool, inp))
+        self.assertEqual(self.hook('PreToolUse', tool, writer, tool_use_id='writer'), {})
+        self.declare([self.small, self.big])
+        self.assertEqual(self.hook('PreToolUse', tool, inp), {})
+        self.hook('PostToolUse', tool, inp, tool_response={'agent_id': 'child'})
+        self.assertIn('worker', self.denied(self.bash('cat small.ts')))
+        self.assertIn('worker', self.denied(self.bash("cat 'large file.ts'")))
+        note = self.hook('PostToolUse', tool, writer, tool_use_id='writer',
+                         tool_response={'agent_id': 'writer'})
+        self.assertIn('Verify', note['hookSpecificOutput']['additionalContext'])
 
     def test_unrelated_or_incomplete_transcripts_never_attribute_a_report(self):
         self.launched({'task_name': '/root/radius'})

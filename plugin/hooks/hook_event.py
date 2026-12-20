@@ -9,6 +9,7 @@ Every parse failure exits 2 with stdout untouched: a hook that cannot read
 its own event must not let the call through.
 """
 import json
+import os
 import sys
 
 
@@ -61,3 +62,14 @@ def write_deny(reason):
                                 'permissionDecision': 'deny',
                                 'permissionDecisionReason': reason}},
         ensure_ascii=False, separators=(',', ':')) + '\n')
+
+
+def observe_cost(event, client):
+    """Opt-in telemetry must not affect decisions, even if its module is missing."""
+    target = os.environ.get('TOKEN_SHUNT_COST_LOG')
+    if target:
+        try:
+            from cost_prediction import record_event
+            record_event(event, client, target)
+        except Exception:
+            pass

@@ -1,0 +1,11 @@
+run,arm,seconds,rc,unchanged,status,matched,checked_lines,lost_lines,shell_calls,shell_denials,verified_use,parent_requests,parent_input_tokens,parent_cached_input_tokens,parent_output_tokens,parent_credits,reader_requests,reader_input_tokens,reader_cached_input_tokens,reader_output_tokens,reader_credits,credits,no_cache_credits
+1,interim_delegated,20.12,0,True,partial,0,0,,2,0,False,4,53254,39419,552,3.71319,0,0,0,0,0.0,3.71319,11.2028
+2,interim_direct,19.86,0,True,complete,0,0,,4,0,True,5,64939,51449,370,3.58249,0,0,0,0,0.0,3.58249,13.3578
+3,baseline_delegated,46.23,0,True,complete,0,0,,6,1,True,4,53483,39534,661,3.84614,6,112380,101773,511,3.65013,7.49627,34.3446
+4,baseline_delegated,38.86,0,True,complete,0,0,,6,1,True,4,53412,39517,607,3.78117,5,93110,82712,396,3.30272,7.08389,30.3074
+5,interim_direct,17.16,0,True,complete,0,0,,4,0,True,4,51777,38333,356,3.42813,0,0,0,0,0.0,3.42813,10.7114
+6,interim_delegated,18.06,0,True,partial,0,0,,1,0,False,3,38770,25519,486,3.39139,0,0,0,0,0.0,3.39139,8.24
+7,fixed_delegated,40.67,0,True,complete,1,2,0,5,0,True,5,68195,53886,673,4.07366,4,76003,65481,375,3.13421,7.20787,29.8876
+8,fixed_direct,18.26,0,True,complete,0,0,,4,0,True,5,65249,51740,362,3.5812,0,0,0,0,0.0,3.5812,13.4118
+9,fixed_direct,19.31,0,True,complete,0,0,,5,0,True,5,67611,53410,430,3.8043,0,0,0,0,0.0,3.8043,13.9522
+10,fixed_delegated,36.61,0,True,complete,1,2,0,4,0,True,4,52617,39002,608,3.72102,4,73037,62604,374,3.08664,6.80766,26.1128

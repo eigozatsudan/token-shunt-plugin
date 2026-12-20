@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'codex'
 PLUGIN = 'plugins/token-shunt/'
 SHARED = ('check-bash-read', 'check-file-size', 'check-intake-budget', 'write-hook-log',
-          'delegated_paths.py', 'hook_event.py', 'hook_log.py', 'intake_ledger.py',
+          'cost_prediction.py', 'delegated_paths.py', 'hook_event.py', 'hook_log.py', 'intake_ledger.py',
           'reader_scope.py', 'sendback_retention.py', 'sendback_session.py',
           'sendback_stop.py', 'session_state.py', 'worker_launch.py')
 

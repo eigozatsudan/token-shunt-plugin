@@ -5,7 +5,11 @@ description: Delegate generation of one requested boilerplate file from an exist
 
 Confirm the requested reference, target, specification and verification method. Check metadata and the target's prior state. Respect the user's changes and never overwrite an existing file without authorization. Use only for predictable boilerplate. If delegation is unavailable or unauthorized, explain that limitation. Do not delegate recursively.
 
-Use token_shunt_writer if available, otherwise worker. Inherit the configured model and effort. Send the following message with actual absolute paths and the requested specification. Include only one Reference and one Target.
+Immediately before launch, run this standalone size check to declare both paths for opaque Codex messages. Replace both paths and keep the entire trailing comment, with the absolute target unquoted after the marker:
+
+    wc -lc -- '/absolute/reference' # TOKEN_SHUNT_WRITER /absolute/target
+
+Use token_shunt_writer if available, otherwise worker with task_name token_shunt_writer. Inherit the configured model and effort. Send the following message with actual absolute paths and the requested specification. Include only one Reference and one Target.
 
     TOKEN_SHUNT_WRITER
     Reference: /absolute/reference
